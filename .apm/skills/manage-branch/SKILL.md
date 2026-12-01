@@ -1,6 +1,6 @@
 ---
 name: manage-branch
-description: "Crea la rama de trabajo número-tipo-descripcion desde la rama base detectada o desde otra base. Úsala al empezar; para commits usa manage-commit y para la pull request, manage-pr."
+description: "Crea la rama de trabajo número-tipo-descripcion desde la rama base detectada o desde otra base. Úsala al empezar; para commits usa el subagente manage-commit y para la pull request, el subagente manage-pr."
 ---
 
 ### Herramienta: MANAGE_BRANCH

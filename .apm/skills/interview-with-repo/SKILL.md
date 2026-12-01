@@ -5,7 +5,7 @@ description: "Entrevista en tandas de preguntas para afilar un cambio que vive e
 
 ### Herramienta: INTERVIEW_WITH_REPO
 
-- **Descripción**: Úsala cuando el cambio vive en este proyecto. Va la primera. Si al terminar quedan decisiones que el proyecto no responde, `help-me-to-think` sigue con `interview-free`. Para crear la issue, la rama o la pull request, usa `manage-issue`, `manage-branch` o `manage-pr`.
+- **Descripción**: Úsala cuando el cambio vive en este proyecto. Va la primera. Si al terminar quedan decisiones que el proyecto no responde, `help-me-to-think` sigue con `interview-free`. Para crear la issue, la rama o la pull request, usa los subagentes `manage-issue`, `manage-branch` o `manage-pr`.
 - **Inspiración**: [grill-with-docs](https://www.skills.sh/mattpocock/skills/grill-with-docs), de Matt Pocock. Esta versión cambia la forma: tandas de preguntas con respuesta recomendada, y deja el resultado en el resumen en vez de en ficheros. La original no hace falta instalarla.
 
 #### Cómo entrevistar
