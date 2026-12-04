@@ -196,3 +196,24 @@ test("invocacion_issue_spec_con_ruta_node_en_los_cuatro_agentes_del_ciclo", () =
     assert.match(text, NODE_ISSUE_SPEC, `${file}: debe invocar issue-spec con node y la ruta bajo .agents/skills`);
   }
 });
+
+test("opencode_continuar_subagent_exige_agent_y_sessionID", () => {
+  const skill = readFileSync(SKILL, "utf8");
+  const section = skill.split("**Qué subagente, nuevo o el mismo.**")[1]?.split("**Qué lee cada uno.**")[0] ?? "";
+  assert.ok(section, "SKILL debe incluir Qué subagente, nuevo o el mismo");
+
+  const start = section.search(/OpenCode/);
+  assert.ok(start !== -1, "SKILL debe describir continuar en OpenCode");
+  const opencode = section.slice(start);
+  assert.match(opencode, /`subagent`/, "la instrucción de OpenCode debe nombrar la herramienta subagent");
+  assert.match(opencode, /`prompt`/, "la instrucción de OpenCode cubre un prompt nuevo");
+  assert.match(opencode, /`agent`/, "la instrucción de continuar en OpenCode con prompt nuevo debe nombrar agent");
+  assert.match(opencode, /`sessionID`/, "la instrucción de continuar en OpenCode con prompt nuevo debe nombrar sessionID");
+  assert.doesNotMatch(opencode, /subagent_type/, "la instrucción de OpenCode no usa subagent_type de Cursor");
+  assert.doesNotMatch(opencode, /\bresume\b/, "la instrucción de OpenCode no usa resume de Cursor");
+
+  for (const name of ["code-developer", "code-tester", "pr-reviewer", "pr-second-reviewer", "pr-judge"]) {
+    assert.ok(section.includes(`\`${name}\``), `${name} se lanza siempre nuevo`);
+  }
+  assert.match(section, /siempre nuevos/, "code-developer, code-tester y revisores de PR se lanzan siempre nuevos");
+});
