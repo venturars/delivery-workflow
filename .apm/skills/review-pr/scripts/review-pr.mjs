@@ -60,9 +60,19 @@ function linkedIssues(body) {
 const BUCKETS = { pass: "verde", fail: "rojo", cancel: "cancelado", pending: "en curso", skipping: "saltado" };
 const PR_FIELDS = "number,url,title,body,author,isDraft,state,headRefOid,baseRefName,reviews,comments";
 
-function ghRunner() {
-  const script = join(dirname(fileURLToPath(import.meta.url)), "gh.sh");
-  return async (args) => (await exec("bash", [script, ...args], { maxBuffer: MAX_BUFFER })).stdout;
+export const GH_TIMEOUT = 30000;
+
+export function ghRunner({ script = join(dirname(fileURLToPath(import.meta.url)), "gh.sh"), timeout = GH_TIMEOUT } = {}) {
+  return async (args) => {
+    try {
+      return (await exec("bash", [script, ...args], { timeout, maxBuffer: MAX_BUFFER })).stdout;
+    } catch (error) {
+      if (error.killed && error.signal === "SIGTERM" && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+        throw new ReviewError(`gh no respondió en ${timeout / 1000} s. Revisa la red y vuelve a lanzarlo.`);
+      }
+      throw error;
+    }
+  };
 }
 
 async function withTemporary(text, action) {

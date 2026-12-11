@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  REJECT_HEADING, formatStatus, githubForge, gitlabForge, logExcerpt, overallState, parsePullUrl, projectOf, run,
+  REJECT_HEADING, ReviewError, formatStatus, ghRunner, githubForge, gitlabForge, logExcerpt, overallState, parsePullUrl,
+  projectOf, run,
 } from "../.apm/skills/review-pr/scripts/review-pr.mjs";
 import { createClient } from "../.apm/skills/review-pr/scripts/gitlab.mjs";
 import { run as issueSpec, screenNotes } from "../.apm/skills/issue-spec/scripts/issue-spec.mjs";
@@ -744,5 +745,16 @@ test("GitLab: cada punto es un hilo con posición en la línea y el resumen es u
   assert.deepEqual(written[0].body.position, {
     position_type: "text", base_sha: "b".repeat(40), start_sha: "c".repeat(40), head_sha: SHA,
     old_path: "src/a.js", new_path: "src/a.js", new_line: 12,
+  });
+});
+
+test("gh que no responde acaba con un error de tiempo agotado", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "review-pr-gh-"));
+  const script = join(dir, "gh.sh");
+  writeFileSync(script, "sleep 5\n");
+  await assert.rejects(ghRunner({ script, timeout: 200 })(["pr", "view", "1"]), (error) => {
+    assert.ok(error instanceof ReviewError);
+    assert.match(error.message, /no respondió/);
+    return true;
   });
 });

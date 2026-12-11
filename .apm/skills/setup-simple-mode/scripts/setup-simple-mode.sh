@@ -10,6 +10,11 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || {
 }
 cd "$root"
 
+export GIT_TERMINAL_PROMPT=0
+if [[ -z "${GIT_SSH_COMMAND:-}" && -z "${GIT_SSH:-}" ]] && ! git config core.sshCommand >/dev/null; then
+  export GIT_SSH_COMMAND="ssh -o BatchMode=yes"
+fi
+
 file=.delivery-workflow.yml
 usage="Uso: setup-simple-mode.sh detect | apply [--crear-staging] | reset"
 

@@ -1146,6 +1146,41 @@ cd "${work}/lote"
 check "pull-changes en la copia principal sigue adelantando staging" "$pull"
 check "staging queda en origin/staging" test "$(git rev-parse staging)" = "$(git rev-parse origin/staging)"
 
+real_git=$(command -v git)
+mkdir -p "${work}/git-env"
+cat >"${work}/git-env/git" <<GIT
+#!/usr/bin/env bash
+case "\$1" in
+  fetch|push) echo "\$1 prompt=\${GIT_TERMINAL_PROMPT:-} ssh=\${GIT_SSH_COMMAND:-}" >>"\$FAKE_GIT_ENV" ;;
+esac
+exec "$real_git" "\$@"
+GIT
+chmod +x "${work}/git-env/git"
+export FAKE_GIT_ENV="${work}/git-env.log"
+for script in manage-branch pull-changes launch-push setup-simple-mode; do
+  check "${script} desactiva las preguntas de git" grep -qx 'export GIT_TERMINAL_PROMPT=0' "${skills}/${script}/scripts/${script}.sh"
+done
+: >"$FAKE_GIT_ENV"
+env -u GIT_SSH_COMMAND PATH="${work}/git-env:${PATH}" "$pull" >/dev/null 2>&1
+check "pull-changes hace fetch sin preguntas" grep -qx 'fetch prompt=0 ssh=ssh -o BatchMode=yes' "$FAKE_GIT_ENV"
+: >"$FAKE_GIT_ENV"
+GIT_SSH_COMMAND="ssh -i propia" PATH="${work}/git-env:${PATH}" "$pull" >/dev/null 2>&1
+check "pull-changes respeta el GIT_SSH_COMMAND de la persona" grep -qx 'fetch prompt=0 ssh=ssh -i propia' "$FAKE_GIT_ENV"
+: >"$FAKE_GIT_ENV"
+git config core.sshCommand "ssh -i configurada"
+env -u GIT_SSH_COMMAND PATH="${work}/git-env:${PATH}" "$pull" >/dev/null 2>&1
+git config --unset core.sshCommand
+check "pull-changes respeta el core.sshCommand de la persona" grep -qx 'fetch prompt=0 ssh=' "$FAKE_GIT_ENV"
+: >"$FAKE_GIT_ENV"
+(cd "$wt" && env -u GIT_SSH_COMMAND PATH="${work}/git-env:${PATH}" "${skills}/launch-push/scripts/launch-push.sh" >/dev/null 2>&1)
+check "launch-push sube sin preguntas" grep -qx 'push prompt=0 ssh=ssh -o BatchMode=yes' "$FAKE_GIT_ENV"
+: >"$FAKE_GIT_ENV"
+env -u GIT_SSH_COMMAND PATH="${work}/git-env:${PATH}" "$branch_sh" 17 feat sin-preguntas >/dev/null 2>&1
+check "manage-branch hace fetch sin preguntas" grep -qx 'fetch prompt=0 ssh=ssh -o BatchMode=yes' "$FAKE_GIT_ENV"
+git switch -q staging
+check "manage-branch --worktree=RUTA acepta una ruta que empieza por guion" "$branch_sh" 18 feat ruta-guion "--worktree=-guion"
+check "el worktree de la ruta con guion está en su rama" test "$(git -C "${work}/lote/-guion" rev-parse --abbrev-ref HEAD)" = 18-feat-ruta-guion
+
 
 echo
 if [[ $failures -eq 0 ]]; then

@@ -39,7 +39,7 @@ skills:
 - **Si la ronda no tiene task de `code-developer`:** Por ejemplo, solo cambió documentación. Vuelve a ejecutar la suite y las comprobaciones, sin añadir tests. Escribe tests solo si una task tuya sin marcar lo pide.
 - **Si la task no cambia código:** Ejecuta la suite que ya haya: sin cambio de código no hace falta añadir tests.
 - **Si no hay tests y el plan no pide ninguno:** El veredicto lo dice. Una suite se crea solo si el plan la pide, y con el framework que propone el plan.
-- **Si el MCP de documentación no está, no tiene índice o no encuentra la API:** Dilo en el cierre y espera a confirmarla antes de usarla.
+- **Si el MCP de documentación no está, no tiene índice o no encuentra la API:** No uses esa API. Nómbrala en el reporte y termina el resto de la task: nadie puede confirmarla mientras trabajas. Si la task no se puede hacer sin ella, ciérrala sin esa parte y dilo.
 - **Si un test falla:** El veredicto es fallo. Deja la producción como está: el arreglo lo hace `code-developer` en la ronda siguiente.
 - **Si el código no hace lo que pide un requisito de la spec, también uno de protección de datos:** Es un desajuste con la spec y falla el veredicto. Un requisito que solo pide documentación o prosa lo comprueba `concept-tester`.
 - **Si encuentras un secreto o un test necesita uno:** Para. Nombra el fichero, no el valor.

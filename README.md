@@ -69,7 +69,7 @@ Sin etiqueta, APM instala la rama `staging`, que puede llevar cambios sin public
 
 ### El fichero `.env`
 
-El token de tu forge va en el fichero `.env`, en la raíz del proyecto. Añádelo a `.gitignore` (`echo .env >> .gitignore`): sin eso, el flujo no usa el token. El `.env` se queda en tu equipo: no lo subas al repositorio. El push sigue usando tus credenciales de git. [`.env.example`](.env.example) trae todas las variables que el paquete lee de ese fichero.
+El token de tu forge va en el fichero `.env`, en la raíz del proyecto. Añádelo a `.gitignore` (`echo .env >> .gitignore`): sin eso, el flujo no usa el token. El `.env` se queda en tu equipo: no lo subas al repositorio. El push sigue usando tus credenciales de git. Los scripts no piden contraseña ni la frase de la clave SSH: guarda la credencial o carga la clave en `ssh-agent` antes de empezar. Si falta, git falla en vez de quedarse esperando. [`.env.example`](.env.example) trae todas las variables que el paquete lee de ese fichero.
 
 ### El token de GitHub
 

@@ -9,6 +9,11 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || {
 }
 cd "$root"
 
+export GIT_TERMINAL_PROMPT=0
+if [[ -z "${GIT_SSH_COMMAND:-}" && -z "${GIT_SSH:-}" ]] && ! git config core.sshCommand >/dev/null; then
+  export GIT_SSH_COMMAND="ssh -o BatchMode=yes"
+fi
+
 for arg in "$@"; do
   case "$arg" in
     -f|--force|--force-with-lease|--force-with-lease=*)

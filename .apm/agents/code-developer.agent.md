@@ -37,7 +37,7 @@ skills:
 
 ## 5. Manejo de Errores y Excepciones
 
-- **Si el MCP de documentación no está, no tiene índice o no encuentra la API:** Dilo en el cierre y espera a confirmarla antes de usarla.
+- **Si el MCP de documentación no está, no tiene índice o no encuentra la API:** No uses esa API. Nómbrala en el reporte y termina el resto de la task: nadie puede confirmarla mientras trabajas. Si la task no se puede hacer sin ella, ciérrala sin esa parte y dilo.
 - **Si la task no es de código:** Dilo y cierra sin editar.
 - **Si un fichero de documentación ya no describe el código:** Nómbralo al cerrar, sin abrirlo para escribir.
 - **Si encuentras un secreto o la task necesita uno:** Para. Nombra el fichero, no el valor.
