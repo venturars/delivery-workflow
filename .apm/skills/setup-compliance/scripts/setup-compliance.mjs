@@ -24,7 +24,7 @@ export function loadSignals(path = SIGNALS_PATH) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-// --- Manifiestos (parsers copiados de setup-context7: la skill es autocontenida) ---
+// --- Manifiestos (parsers copiados de la skill de documentación: esta skill es autocontenida) ---
 
 const normalizePy = (name) => name.toLowerCase().replace(/[_.]+/g, "-");
 

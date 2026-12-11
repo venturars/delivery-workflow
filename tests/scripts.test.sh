@@ -703,6 +703,19 @@ check "apm.yml declara el MCP eur-lex en dependencies.mcp" bash -c "grep -q '^  
 check "apm.yml fija el MCP a 0.21.0" grep -qF '@cyanheads/eur-lex-mcp-server@0.21.0' "${package}/apm.yml"
 check "apm.yml no usa latest" bash -c "! grep -q 'eur-lex-mcp-server@latest' '${package}/apm.yml'"
 
+# apm.yml: el MCP context7 viaja con el paquete, fijado, en stdio y sin escribir la clave.
+check "apm.yml declara el MCP context7 en dependencies.mcp" bash -c "grep -q '^  mcp:' '${package}/apm.yml' && grep -qF -- '- name: context7' '${package}/apm.yml'"
+check "apm.yml fija context7 a 4.9.9" grep -qF '@upstash/context7-mcp@4.9.9' "${package}/apm.yml"
+check "apm.yml no usa context7@latest" bash -c "! grep -q 'context7-mcp@latest' '${package}/apm.yml'"
+check "apm.yml declara context7 en stdio con npx -y" bash -c "awk '/- name: context7/,/env:/' '${package}/apm.yml' | grep -q 'transport: stdio' && awk '/- name: context7/,/env:/' '${package}/apm.yml' | grep -qF 'command: npx'"
+check "apm.yml pasa CONTEXT7_API_KEY por nombre, no por valor" bash -c "awk '/- name: context7/,0' '${package}/apm.yml' | grep -qF 'CONTEXT7_API_KEY: \"\${CONTEXT7_API_KEY}\"'"
+
+# La skill setup-context7 no existe: ni carpeta, ni prompt, ni test, ni llamadas al script.
+check "no queda la carpeta de setup-context7" test ! -e "${skills}/setup-context7"
+check "no queda el prompt de setup-context7" test ! -e "${package}/opencode-commands/.apm/prompts/setup-context7.prompt.md"
+check "no queda el test de setup-context7" test ! -e "${package}/tests/setup-context7.test.mjs"
+check "ningún agente ni skill llama al script de setup-context7" bash -c "! grep -rq 'setup-context7.mjs' '${package}/.apm'"
+
 # delivery-workflow: consultas legales sin gastar ronda.
 dw="${work}/delivery-workflow.md"
 cat "${skills}/delivery-workflow/SKILL.md" "${skills}"/delivery-workflow/references/*.md >"$dw"

@@ -1,18 +1,18 @@
 # Documentación de las dependencias
 
-Dos canales dan a los agentes la documentación de la versión que usa tu proyecto: Context7 (por defecto) y un RAG local. Cada canal tiene su doc: [Context7](CONTEXT7.md) y [RAG local](RAG-LOCAL.md).
+Context7 da a los agentes la documentación de la versión que usa tu proyecto; el RAG local es un extra opcional para que las consultas no salgan de tu ordenador. Cada uno tiene su doc: [Context7](CONTEXT7.md) y [RAG local](RAG-LOCAL.md).
 
-`code-developer` y `code-tester` consultan la documentación oficial antes de usar una API de una dependencia. `/setup-context7` y `/setup-docs-rag` leen las dependencias de `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod` y `Cargo.toml`, en la raíz y en las subcarpetas. En un repositorio git las buscan con `git ls-files` (sin `node_modules` ni `dist`), que respeta `.gitignore` y no limita la profundidad; sin git recorren hasta 3 niveles. Proponen todas salvo los tipos y las utilidades de build, y piden confirmación una sola vez.
+`code-developer` y `code-tester` consultan la documentación oficial antes de usar una API de una dependencia. `/setup-docs-rag` lee las dependencias de `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod` y `Cargo.toml`, en la raíz y en las subcarpetas. En un repositorio git las busca con `git ls-files` (sin `node_modules` ni `dist`), que respeta `.gitignore` y no limita la profundidad; sin git recorre hasta 3 niveles. Propone todas salvo los tipos y las utilidades de build, y pide confirmación una sola vez.
 
-## Canales de documentación
+## Fuentes de documentación
 
-| Canal | MCP | Qué sale del ordenador | Requisitos |
-|---|---|---|---|
-| **Context7** (por defecto) | `context7`, remoto | El nombre de la librería y la pregunta, hacia Upstash | Ninguno |
-| **RAG local** | `docs-rag`, local | Solo la descarga de la documentación | Docker, Ollama y `uv` |
+| Fuente | MCP | Papel | Qué sale del ordenador | Requisitos |
+|---|---|---|---|---|
+| **Context7** | `context7` | Base: viene con el paquete | El nombre de la librería y la pregunta, hacia Upstash | Ninguno |
+| **RAG local** | `docs-rag` | Extra opcional | Solo la descarga de la documentación | Docker, Ollama y `uv` |
 
-Solo hay un canal activo: `/setup-docs-rag` quita Context7 de la config de usuario y su regla del proyecto, y `/setup-context7` quita `docs-rag` de la config del proyecto. `apm install` y `apm update` no tocan esta elección.
+`apm install` registra `context7` en la config del proyecto de la herramienta activa, junto al resto de los MCP del paquete, y `apm update` lo mantiene; no hay ningún paso manual ni ninguna config de usuario que tocar. El RAG local se añade con `/setup-docs-rag`, que registra `docs-rag` en la config del proyecto sin tocar `context7`; `reset` lo retira y la documentación vuelve a Context7 sin ningún paso extra.
 
-Antes de cerrar, `code-developer` compara las dependencias directas sugeridas con el estado del canal activo. Context7 usa las librerías de su bloque gestionado en `AGENTS.md` o `CLAUDE.md`; el RAG usa los paquetes de `.docs-rag/inventory.json`, incluidos los que ya se revisaron pero quedaron sin documentación. Si falta alguna, el agente muestra un solo aviso con `/setup-context7` o `/setup-docs-rag`. La comprobación no escribe archivos, no cambia de canal y no reindexa: la actualización la inicia la persona.
+Con los dos registrados, toda dependencia indexada se consulta en `docs-rag` y `context7` respalda lo que el índice no cubra; quien consulte `context7` con `docs-rag` activo dice en su respuesta qué paquete y por qué ([RAG local](RAG-LOCAL.md)).
 
-> **Nota:** Context7 se registra en la config de usuario, así que pasar un proyecto al RAG local deja sin Context7 a los demás proyectos del ordenador hasta que repitas `/setup-context7`.
+Antes de cerrar, `code-developer` compara las dependencias directas del manifiesto con la documentación disponible, sin llamar a ningún script, sin escribir archivos y sin reindexar. Con `docs-rag` registrado, nombra las que faltan en `.docs-rag/inventory.json` recomendando `/setup-docs-rag`. Si `AGENTS.md` o `CLAUDE.md` trae el bloque de librerías «Context7», el mismo aviso nombra las dependencias del manifiesto que no están en el bloque, con la receta dentro del propio aviso: añadirlas a mano al bloque delimitado o pedírselo al agente de la sesión en una frase. Sin bloque y sin `docs-rag` registrado: silencio. La actualización la inicia siempre la persona.

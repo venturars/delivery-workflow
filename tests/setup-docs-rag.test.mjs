@@ -17,15 +17,17 @@ import {
   registerServer,
   registerTools,
   unregisterServer,
-  unregisterUserServer,
   ensureRagDir,
   indexState,
   checkRequirements,
   parseArgs,
   run,
+  reset,
   SetupDocsRagError,
+  precedenceBlock,
+  PRECEDENCE_START,
+  PRECEDENCE_END,
 } from "../.apm/skills/setup-docs-rag/scripts/setup-docs-rag.mjs";
-import { channelOf, ruleBlock } from "../.apm/skills/setup-context7/scripts/setup-context7.mjs";
 
 function project(tools = ["claude"]) {
   const root = mkdtempSync(join(tmpdir(), "rag-"));
@@ -179,36 +181,66 @@ test("serverEntry no lleva rutas absolutas de este ordenador", () => {
   }
 });
 
-test("registerTools migra el registro de usuario de la #64 al proyecto", () => {
+test("registerTools registra docs-rag en el proyecto sin tocar ninguna config de usuario", () => {
   const root = project(["claude", "codex"]);
   const home = homeOf(root);
-  write(home, ".claude.json", { numStartups: 2, mcpServers: { "docs-rag": { command: "C:/u/uv.exe" }, otro: { command: "echo" } } });
-  write(home, ".codex/config.toml", `[mcp_servers."docs-rag"]\ncommand = "uv"\n`);
-  mkdirSync(join(home, ".docs-rag", "app"), { recursive: true });
-  const out = registerTools({ root, home, tools: ["claude", "codex"] });
+  // Una config de usuario con el docs-rag y el context7 que dejaban versiones anteriores: no se toca.
+  write(home, ".claude.json", { numStartups: 2, mcpServers: { "docs-rag": { command: "C:/u/uv.exe" }, context7: { type: "http", url: "https://mcp.context7.com/mcp" } } });
+  const out = registerTools({ root, tools: ["claude", "codex"] });
   const claudeUser = JSON.parse(readHome(root, ".claude.json"));
   assert.equal(claudeUser.numStartups, 2);
-  assert.deepEqual(Object.keys(claudeUser.mcpServers), ["otro"]);
-  assert.ok(!existsSync(join(home, ".codex/config.toml")), "solo tenía docs-rag");
+  assert.deepEqual(Object.keys(claudeUser.mcpServers).sort(), ["context7", "docs-rag"]);
   assert.ok(existsSync(join(root, ".mcp.json")) && existsSync(join(root, ".codex/config.toml")));
   assert.deepEqual(out.map((t) => t.config.file), [".mcp.json", ".codex/config.toml"]);
-  assert.ok(out[0].notes.some((n) => n.includes("~/.claude.json") && n.includes(".mcp.json")));
-  assert.ok(out[0].notes.some((n) => n.includes("~/.docs-rag/")));
-  assert.ok(!out[1].notes.some((n) => n.includes("~/.docs-rag/")), "el aviso de ~/.docs-rag/ sale una vez");
-  assert.equal(unregisterUserServer({ home, tool: "claude" }).result, "unchanged");
+  assert.ok(out.every((t) => !("context7Removed" in t)));
+  assert.ok(out.every((t) => t.rule.file === (t.tool === "claude" ? "CLAUDE.md" : "AGENTS.md") && t.rule.result === "changed"));
+  assert.ok(out[0].notes.some((n) => n.includes("Recarga")));
+  assert.ok(!existsSync(join(home, ".docs-rag")), "no se mira ni se borra ~/.docs-rag/");
 });
 
-test("registerTools deja un solo canal: quita context7 de la config de usuario y su regla", () => {
+test("apply escribe el bloque de precedencia, convive con el bloque de librerías y reset lo retira", async () => {
   const root = project(["claude"]);
   const home = homeOf(root);
   write(home, ".claude.json", { mcpServers: { context7: { type: "http", url: "https://mcp.context7.com/mcp" }, otro: { command: "echo" } } });
-  writeFileSync(join(root, "CLAUDE.md"), `# Proyecto\n\n${ruleBlock(["zod"])}\n`);
-  const [out] = registerTools({ root, home, tools: ["claude"] });
-  assert.deepEqual(Object.keys(JSON.parse(readHome(root, ".claude.json")).mcpServers), ["otro"]);
-  assert.doesNotMatch(readFileSync(join(root, "CLAUDE.md"), "utf8"), /context7/i);
-  assert.deepEqual(out.context7Removed, { config: { file: "~/.claude.json", result: "changed" }, rule: { file: "CLAUDE.md", result: "changed" } });
-  assert.ok(out.notes.some((n) => n.includes("otros proyectos") && n.includes("/setup-context7")));
-  assert.equal(channelOf(home, "claude", root), "docs-rag");
+  // El bloque de librerías «Context7», de otra skill: se conserva.
+  writeFileSync(join(root, "CLAUDE.md"), `# Proyecto\n\n<!-- delivery-workflow:context7 -->\n\n## Context7\n\n- zod\n\n<!-- /delivery-workflow:context7 -->\n`);
+  const [out] = registerTools({ root, tools: ["claude"] });
+  let md = readFileSync(join(root, "CLAUDE.md"), "utf8");
+  assert.ok(md.includes("<!-- delivery-workflow:context7 -->") && md.includes("<!-- /delivery-workflow:context7 -->"), "el bloque de librerías se conserva");
+  assert.ok(md.includes(PRECEDENCE_START) && md.includes(PRECEDENCE_END));
+  assert.ok(md.includes("docs-rag") && md.includes("context7"));
+  assert.ok(md.includes("no está indexado") && md.includes("versión indexada es distinta") && md.includes("documentación descargable"), "la cláusula de aviso nombra los tres motivos");
+  assert.ok(md.includes("/setup-docs-rag"), "recomienda relanzar la skill");
+  assert.deepEqual(out.rule, { file: "CLAUDE.md", result: "changed" });
+  assert.deepEqual(Object.keys(JSON.parse(readHome(root, ".claude.json")).mcpServers).sort(), ["context7", "otro"], "la config de usuario no cambia");
+  // Un segundo apply es idempotente: reemplaza el bloque de precedencia y conserva el de librerías.
+  const [again] = registerTools({ root, tools: ["claude"] });
+  assert.equal(again.rule.result, "unchanged");
+  assert.equal(again.config.result, "unchanged");
+  md = readFileSync(join(root, "CLAUDE.md"), "utf8");
+  assert.equal(md.split(PRECEDENCE_START).length - 1, 1, "el bloque no se duplica");
+  assert.ok(md.includes("- zod"));
+  // reset retira el registro y el bloque; context7 queda como única fuente, sin tocar su config.
+  const outReset = await reset({ root, tools: ["claude"], dropIndex: false });
+  assert.deepEqual(outReset.tools[0].rule, { file: "CLAUDE.md", result: "changed" });
+  md = readFileSync(join(root, "CLAUDE.md"), "utf8");
+  assert.ok(!md.includes(PRECEDENCE_START) && !md.includes(PRECEDENCE_END));
+  assert.ok(md.includes("<!-- delivery-workflow:context7 -->"), "el bloque de librerías sigue ahí");
+  assert.deepEqual(Object.keys(JSON.parse(readHome(root, ".claude.json")).mcpServers).sort(), ["context7", "otro"]);
+  assert.ok(!existsSync(join(root, ".mcp.json")), "solo tenía docs-rag: el fichero desaparece");
+});
+
+test("un JSON inválido en la config del proyecto no se modifica y el script avisa", () => {
+  const root = project(["claude"]);
+  write(root, ".mcp.json", "{roto");
+  assert.throws(() => registerServer({ root, tool: "claude" }), (e) => e instanceof SetupDocsRagError && e.code === 3 && /no es un JSON válido/.test(e.message));
+  assert.equal(readFileSync(join(root, ".mcp.json"), "utf8"), "{roto");
+});
+
+test("precedenceBlock usa delimitadores propios, distintos de los del bloque de librerías", () => {
+  assert.equal(PRECEDENCE_START, "<!-- delivery-workflow:docs-precedencia -->");
+  assert.equal(PRECEDENCE_END, "<!-- /delivery-workflow:docs-precedencia -->");
+  assert.ok(!precedenceBlock().includes("delivery-workflow:context7"));
 });
 
 test("ensureRagDir crea .docs-rag/.gitignore con * y es idempotente", () => {
@@ -246,14 +278,16 @@ test("checkRequirements traduce las respuestas de docker, ollama y uv", async ()
   assert.match(r.uv.detail, /no está instalado/);
 });
 
-test("detect da el canal mirando docs-rag en el proyecto y context7 en el usuario", async () => {
+test("detect reporta requisitos, inventario, índice y el registro de docs-rag en el proyecto", async () => {
   const root = project(["claude"]);
-  const home = homeOf(root);
-  write(home, ".claude.json", { mcpServers: { context7: { type: "http", url: "u" } } });
-  write(root, ".mcp.json", { mcpServers: { "docs-rag": { command: "uv" } } });
-  const out = JSON.parse(await run(["detect", "--root", root, "--home", home]));
+  write(root, ".mcp.json", { mcpServers: { "docs-rag": { command: "uv" }, context7: { type: "http", url: "u" } } });
+  const out = JSON.parse(await run(["detect", "--root", root]));
   assert.deepEqual(Object.keys(out), ["inventory", "requirements", "index", "tools"]);
-  assert.deepEqual(out.tools, [{ tool: "claude", name: "Claude Code", configFile: ".mcp.json", channel: "both" }]);
+  assert.deepEqual(out.tools, [{ tool: "claude", name: "Claude Code", configFile: ".mcp.json", registered: true }]);
+  assert.ok(!JSON.stringify(out).includes("channel"), "el concepto de canal desaparece");
+  const vacio = project(["claude"]);
+  const sinRegistro = JSON.parse(await run(["detect", "--root", vacio]));
+  assert.equal(sinRegistro.tools[0].registered, false);
   assert.deepEqual(keysOf(out).filter((k) => SPANISH_KEYS.includes(k)), []);
 });
 
@@ -261,8 +295,9 @@ test("parseArgs y run validan las órdenes y las herramientas", async () => {
   assert.equal(parseArgs(["apply", "--no-runtimes"]).withRuntimes, false);
   assert.deepEqual(parseArgs(["apply", "--libs", "react,vue"]).libs, ["react", "vue"]);
   assert.throws(() => parseArgs(["apply", "--nope"]), SetupDocsRagError);
+  assert.throws(() => parseArgs(["apply", "--home", "/x"]), SetupDocsRagError, "sin configs de usuario, --home ya no existe");
   await assert.rejects(run(["otra"]), (e) => e.code === 2);
   const empty = project([]);
-  await assert.rejects(run(["detect", "--root", empty, "--home", homeOf(empty)]), /apm install/);
+  await assert.rejects(run(["detect", "--root", empty]), /apm install/);
 });
 

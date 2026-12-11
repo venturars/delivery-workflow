@@ -233,11 +233,15 @@ test("orquestador_no_repite_suite", () => {
 
 test("code_developer_avisa_una_vez_si_falta_documentacion_de_dependencias", () => {
   const codeDev = readFileSync(join(AGENTS, "code-developer.agent.md"), "utf8");
-  assert.match(codeDev, /<carpeta de la skill setup-context7>\/scripts\/setup-context7\.mjs" detect/);
-  assert.match(codeDev, /tools\[\]\.docsRefresh/);
-  assert.match(codeDev, /Si hay `pending`, añade un único aviso al cierre/);
-  assert.match(codeDev, /No llames a `apply`, no cambies la regla y no reindexes/);
-  assert.match(codeDev, /Un canal `unavailable` no demuestra que una dependencia sea nueva/);
+  assert.doesNotMatch(codeDev, /setup-context7/);
+  assert.match(codeDev, /sin llamar a ningún script, sin escribir archivos y sin reindexar/);
+  assert.match(codeDev, /compara las dependencias directas del manifiesto con `\.docs-rag\/inventory\.json`/);
+  assert.match(codeDev, /un único aviso que la recomiende `\/setup-docs-rag`/);
+  assert.match(codeDev, /entre `<!-- delivery-workflow:context7 -->` y `<!-- \/delivery-workflow:context7 -->`/);
+  assert.match(codeDev, /con la receta dentro del propio aviso: añadirlas a mano al bloque delimitado o pedírselo al agente de la sesión en una frase/);
+  assert.match(codeDev, /No actualices el bloque, no lo crees si no existe/);
+  assert.match(codeDev, /Sin bloque y sin `docs-rag` registrado: silencio/);
+  assert.match(codeDev, /Un inventario ausente o roto no demuestra que una dependencia sea nueva/);
 });
 
 test("reduccion_de_tokens_prioridades_1_a_5_1", () => {

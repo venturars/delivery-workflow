@@ -17,7 +17,6 @@ import {
   statusLine,
   stripSkills,
 } from "../.apm/skills/configure-models/scripts/configure-models.mjs";
-import { run as context7, serverStateIn, userConfigPath } from "../.apm/skills/setup-context7/scripts/setup-context7.mjs";
 import { registerServer, registerTools, serverEntry, unregisterServer } from "../.apm/skills/setup-docs-rag/scripts/setup-docs-rag.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,7 +79,7 @@ test("los SKILL.md que dan la carpeta de la skill nombran opencode primero", () 
 
 const hasApm = spawnSync("apm", ["--version"], { encoding: "utf8" }).status === 0;
 
-test("apm install --target opencode deja agentes, skills y eur-lex", { skip: hasApm ? false : "apm no está instalado" }, () => {
+test("apm install --target opencode deja agentes, skills, eur-lex y context7", { skip: hasApm ? false : "apm no está instalado" }, () => {
   const work = temp("dw-apm-opencode-");
   try {
     const pkg = join(work, "pkg");
@@ -91,86 +90,26 @@ test("apm install --target opencode deja agentes, skills y eur-lex", { skip: has
     mkdirSync(target);
     mkdirSync(join(work, "home"));
     execFileSync("git", ["init", "-q"], { cwd: target });
-    execFileSync("apm", ["install", "../pkg", "--target", "opencode"], { cwd: target, stdio: "pipe", env: { ...process.env, HOME: join(work, "home") } });
+    const env = { ...process.env, HOME: join(work, "home") };
+    execFileSync("apm", ["install", "../pkg", "--target", "opencode"], { cwd: target, stdio: "pipe", env });
     assert.equal(readdirSync(join(target, ".opencode", "agents")).length, AGENT_COUNT);
     assert.equal(readdirSync(join(target, ".agents", "skills")).length, readdirSync(SKILLS).length);
     assert.equal(json(target, "opencode.json").mcp["eur-lex"].type, "local");
+    assert.deepEqual(json(target, "opencode.json").mcp.context7.command, ["npx", "-y", "@upstash/context7-mcp@4.9.9"]);
+    // La config lleva el nombre de la variable, nunca un valor.
+    assert.equal(json(target, "opencode.json").mcp.context7.environment.CONTEXT7_API_KEY, "{env:CONTEXT7_API_KEY}");
+    // Repetir apm install no duplica la entrada ni toca otros MCP.
+    execFileSync("apm", ["install", "../pkg", "--target", "opencode"], { cwd: target, stdio: "pipe", env });
+    assert.deepEqual(Object.keys(json(target, "opencode.json").mcp), ["eur-lex", "context7"]);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 });
 
-// --- setup-context7 ---
-
-const USER = ".config/opencode/opencode.json";
-const setup = async ({ base, home }, args) => JSON.parse(await context7([...args, "--root", base, "--home", home]));
-
-test("context7 se registra en la config de usuario, conserva lo demás y deja la regla en AGENTS.md", async () => {
-  const p = project();
-  write(p.home, USER, { model: "a/b", mcp: { otro: { type: "local", command: ["echo"] } } });
-  write(p.base, ".env", "CONTEXT7_API_KEY=ctx7sk-no-debe-salir\n");
-  const args = ["apply", "--target", "opencode", "--with-key", "--libs", "react"];
-  const [first] = await setup(p, args);
-  assert.equal(first.config.result, "cambiado");
-  const config = json(p.home, USER);
-  assert.deepEqual(config.mcp.context7, {
-    type: "remote",
-    url: "https://mcp.context7.com/mcp",
-    enabled: true,
-    headers: { Authorization: "Bearer {env:CONTEXT7_API_KEY}" },
-  });
-  assert.equal(config.model, "a/b");
-  assert.ok(config.mcp.otro);
-  assert.match(read(p.base, "AGENTS.md"), /- react/);
-  assert.doesNotMatch(read(p.home, USER) + JSON.stringify(first), /ctx7sk/);
-  const [second] = await setup(p, args);
-  assert.equal(second.config.result, "igual");
-  assert.equal(second.rule.result, "igual");
-  const detect = await setup(p, ["detect"]);
-  assert.deepEqual([detect.tools[0].configured, detect.tools[0].withKey, detect.tools[0].channel], [true, true, "context7"]);
-});
-
-test("reset de opencode conserva la regla mientras Cursor use Context7", async () => {
-  const p = project(["opencode", "cursor"]);
-  await setup(p, ["apply", "--libs", "react"]);
-  await setup(p, ["reset", "--target", "opencode"]);
-  assert.ok(!existsSync(join(p.home, USER)), "solo tenía context7");
-  assert.match(read(p.base, "AGENTS.md"), /- react/);
-  await setup(p, ["reset", "--target", "cursor"]);
-  assert.ok(!existsSync(join(p.base, "AGENTS.md")));
-});
-
-test("un opencode.json de usuario que no es JSON no se modifica", async () => {
-  const p = project();
-  write(p.home, USER, "// con comentario\n{}\n");
-  await assert.rejects(setup(p, ["apply"]), /no es un JSON válido/);
-  assert.equal(read(p.home, USER), "// con comentario\n{}\n");
-});
-
-test("un opencode.jsonc que declara context7 no se toca y se avisa", async () => {
-  const p = project();
-  const jsonc = '{\n  // mío\n  "mcp": { "context7": { "type": "remote", "url": "https://example.invalid" } },\n}\n';
-  write(p.home, `${USER}c`, jsonc);
-  const [r] = await setup(p, ["apply"]);
-  assert.equal(read(p.home, `${USER}c`), jsonc);
-  assert.ok(r.notes.some((n) => n.includes("opencode.jsonc declara context7")));
-});
-
-test("una entrada comentada en opencode.jsonc no cuenta", async () => {
-  const p = project();
-  write(p.home, `${USER}c`, '{\n  // "context7": { }\n  /* "docs-rag": { } */\n  "url": "https://x//y"\n}\n');
-  const [r] = await setup(p, ["apply"]);
-  assert.ok(!r.notes.some((n) => n.includes("opencode.jsonc")));
-});
-
-test("XDG_CONFIG_HOME manda solo con la carpeta personal real", () => {
-  const env = { XDG_CONFIG_HOME: "/tmp/xdg" };
-  assert.equal(userConfigPath(process.env.HOME, "opencode", env), "/tmp/xdg/opencode/opencode.json");
-  assert.equal(userConfigPath("/tmp/otra", "opencode", env), `/tmp/otra/${USER}`);
-  assert.equal(userConfigPath(process.env.HOME, "cursor", env), join(process.env.HOME, ".cursor/mcp.json"));
-});
-
 // --- setup-docs-rag ---
+
+// La config de usuario de opencode: esta skill no la toca, queda como estaba.
+const USER = ".config/opencode/opencode.json";
 
 const EUR_LEX = { type: "local", enabled: true, command: ["npx", "-y", "eur-lex"] };
 
@@ -201,24 +140,25 @@ test("el comando de docs-rag para opencode se ejecuta en la raíz del repositori
   assert.equal(uvArgs, "run --quiet --project .docs-rag/app python -m docs_rag.server");
 });
 
-test("cambiar de canal quita en opencode el otro servidor", async () => {
+test("registerTools registra docs-rag en opencode sin tocar la config de usuario", () => {
   const p = project();
   write(p.base, "opencode.json", { mcp: { "eur-lex": EUR_LEX } });
-  await setup(p, ["apply", "--libs", "react"]);
-  const [r] = registerTools({ root: p.base, home: p.home, tools: ["opencode"] });
-  assert.equal(r.context7Removed.config.result, "changed");
-  assert.ok(!existsSync(join(p.home, USER)), "solo tenía context7");
-  assert.ok(json(p.base, "opencode.json").mcp["docs-rag"]);
-  await setup(p, ["apply"]);
-  assert.deepEqual(Object.keys(json(p.base, "opencode.json").mcp), ["eur-lex"]);
-  assert.equal(serverStateIn(read(p.home, USER), "opencode").configured, true);
+  // El context7 de la config de usuario lo dejaba la skill que `apm install` sustituye: se queda.
+  write(p.home, USER, { mcp: { context7: { type: "remote", url: "https://mcp.context7.com/mcp", enabled: true }, otro: { type: "local", command: ["echo"] } } });
+  const [r] = registerTools({ root: p.base, tools: ["opencode"] });
+  assert.deepEqual(Object.keys(json(p.home, USER).mcp), ["context7", "otro"]);
+  assert.deepEqual(Object.keys(json(p.base, "opencode.json").mcp), ["eur-lex", "docs-rag"]);
+  assert.match(read(p.base, "AGENTS.md"), /delivery-workflow:docs-precedencia/);
+  assert.deepEqual(r.rule, { file: "AGENTS.md", result: "changed" });
 });
 
 test("docs-rag avisa de un opencode.jsonc de proyecto que declara el servidor", () => {
   const p = project();
   write(p.base, "opencode.jsonc", '{ "mcp": { "docs-rag": {} } }\n');
-  const [r] = registerTools({ root: p.base, home: p.home, tools: ["opencode"] });
+  const [r] = registerTools({ root: p.base, tools: ["opencode"] });
   assert.ok(r.notes.some((n) => n.includes("opencode.jsonc declara docs-rag")));
+  // El aviso ya no menciona context7 (CB-03).
+  assert.ok(r.notes.every((n) => !n.includes("context7")));
 });
 
 // --- configure-models ---

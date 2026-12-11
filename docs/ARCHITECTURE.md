@@ -103,7 +103,7 @@ Ruta: `.apm/`. Skills, agentes y sus scripts, que `apm install` copia a la herra
 
 ### Estilo de los casos de uso
 
-Funciones, ES modules y `run(argv)` donde ya existe (`setup-context7`, `setup-discord-notifications`, `issue-spec`, `setup-sandbox`, `expand-sandbox`).
+Funciones, ES modules y `run(argv)` donde ya existe (`setup-docs-rag`, `setup-discord-notifications`, `issue-spec`, `setup-sandbox`, `expand-sandbox`).
 
 ### Errores de dominio
 

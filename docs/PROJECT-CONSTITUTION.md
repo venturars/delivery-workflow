@@ -71,7 +71,7 @@ Si la escritura falla después de crear el temporal, al escribirlo o al renombra
 
 ## El bloque de Context7
 
-`/setup-context7` deja sus librerías en `AGENTS.md` o en `CLAUDE.md`, en un bloque entre `<!-- delivery-workflow:context7 -->` y `<!-- /delivery-workflow:context7 -->`. Un `AGENTS.md` que solo tiene ese bloque cuenta como ausente: el fichero nuevo lleva el contenido y, al final, el bloque tal como estaba. En `CLAUDE.md`, la línea `@AGENTS.md` va arriba y el bloque se queda igual. La excepción es solo de `AGENTS.md`: una `docs/CONSTITUTION.md` que existe sale `conservado` aunque esté vacía o solo tenga el bloque.
+El bloque de librerías «Context7» vive en `AGENTS.md` o en `CLAUDE.md`, entre `<!-- delivery-workflow:context7 -->` y `<!-- /delivery-workflow:context7 -->`: las dependencias que el agente consulta por defecto. Lo mantiene quien quiera —añadirlas a mano al bloque delimitado o pedírselo al agente de la sesión en una frase— y ninguna skill lo escribe ni lo retira. Un `AGENTS.md` que solo tiene ese bloque cuenta como ausente: el fichero nuevo lleva el contenido y, al final, el bloque tal como estaba. En `CLAUDE.md`, la línea `@AGENTS.md` va arriba y el bloque se queda igual. La excepción es solo de `AGENTS.md`: una `docs/CONSTITUTION.md` que existe sale `conservado` aunque esté vacía o solo tenga el bloque.
 
 ## Después de la skill
 

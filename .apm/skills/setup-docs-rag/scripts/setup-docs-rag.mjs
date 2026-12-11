@@ -1,31 +1,11 @@
 #!/usr/bin/env node
-// Canal RAG local de documentación: inventario con versiones, índice en Qdrant y MCP docs-rag.
+// RAG local de documentación: inventario con versiones, índice en Qdrant y MCP docs-rag.
 // El script escribe JSON y nunca pregunta: la skill habla con la persona.
-import { execFile as execFileCb, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFile as execFileCb, execFileSync, spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import {
-  DOCS_RAG_SERVER,
-  TOOLS,
-  channelOf,
-  displayPath,
-  findManifests,
-  loadProfiles,
-  classify,
-  jsoncNotes,
-  parseLibs,
-  removeServerFromFile,
-  resetAll as removeContext7,
-  setServerJson,
-  serversKey,
-  setServerTomlBlock,
-  tomlStdioBlock,
-  toolsPresent,
-  userConfigPath,
-} from "../../setup-context7/scripts/setup-context7.mjs";
 
 const execFile = promisify(execFileCb);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -42,7 +22,7 @@ export const INVENTORY_FILE = "inventory.json";
 export const REQUEST_FILE = "request.json";
 // El formato anterior (claves en español). El indexador lo migra; aquí solo se detecta.
 export const LEGACY_INVENTORY_FILE = "inventario.json";
-// Las funciones de config compartidas con setup-context7 devuelven el resultado en español.
+// Las funciones de registro y borrado de servidores devuelven el resultado en español.
 const RESULT = { cambiado: "changed", igual: "unchanged", ausente: "missing" };
 const resultInEnglish = (result) => RESULT[result] ?? result;
 export const QDRANT_CONTAINER = "docs-rag-qdrant";
@@ -50,6 +30,463 @@ export const QDRANT_IMAGE = "qdrant/qdrant:v1.20.2";
 export const QDRANT_URL = "http://localhost:6333";
 export const EMBED_MODEL = "nomic-embed-text";
 export const APP_SOURCE = join(here, "docs_rag");
+
+// --- Manifiestos, perfiles y configs ---
+
+export const PROFILES_PATH = join(here, "..", "assets", "library-profiles.json");
+
+export function loadProfiles(path = PROFILES_PATH) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+// El MCP de documentación local de este proyecto. El remoto (`context7`) lo registra `apm install`
+// en la config del proyecto: esta skill no lo toca, convive con docs-rag (ver el bloque de precedencia).
+export const DOCS_RAG_SERVER = "docs-rag";
+
+// projectConfigFile es la config del proyecto, donde `apm install` escribe los MCP del paquete y esta
+// skill registra docs-rag. Ninguna config de usuario se lee ni se escribe.
+export const TOOLS = {
+  opencode: {
+    name: "opencode",
+    agentsDir: ".opencode/agents",
+    projectConfigFile: "opencode.json",
+    format: "opencode",
+    ruleFile: "AGENTS.md",
+  },
+  cursor: {
+    name: "Cursor",
+    agentsDir: ".cursor/agents",
+    projectConfigFile: ".cursor/mcp.json",
+    format: "json",
+    ruleFile: "AGENTS.md",
+  },
+  claude: {
+    name: "Claude Code",
+    agentsDir: ".claude/agents",
+    projectConfigFile: ".mcp.json",
+    format: "json",
+    ruleFile: "CLAUDE.md",
+  },
+  codex: {
+    name: "Codex",
+    agentsDir: ".codex/agents",
+    projectConfigFile: ".codex/config.toml",
+    format: "toml",
+    ruleFile: "AGENTS.md",
+  },
+};
+
+// Un nombre de librería acaba en una regla de Markdown: nada de espacios, comillas ni acentos graves.
+const LIB_SHAPE = /^[@A-Za-z0-9][A-Za-z0-9._\-/@]*$/;
+
+export function parseLibs(value) {
+  const libs = [];
+  for (const raw of String(value ?? "").split(",")) {
+    const lib = raw.trim();
+    if (lib === "") continue;
+    if (!LIB_SHAPE.test(lib)) throw new SetupDocsRagError(`Librería no válida: «${lib}». Sin espacios ni comillas.`, 2);
+    if (!libs.includes(lib)) libs.push(lib);
+  }
+  return libs;
+}
+
+// --- Dependencias ---
+
+export function parsePackageJson(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new SetupDocsRagError("package.json no es un JSON válido.", 3);
+  }
+  const names = new Set();
+  for (const key of ["dependencies", "devDependencies"]) {
+    if (data?.[key] && typeof data[key] === "object") for (const name of Object.keys(data[key])) names.add(name);
+  }
+  return [...names];
+}
+
+export function parseRequirements(text) {
+  const names = new Set();
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, "").trim();
+    if (!line || line.startsWith("#") || line.startsWith("-") || /^[a-z][a-z+.-]*:\/\//i.test(line)) continue;
+    const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(line);
+    if (m) names.add(normalizePy(m[1]));
+  }
+  return [...names];
+}
+
+// Lectura sencilla de pyproject.toml: [project].dependencies y las tablas de Poetry. No es un parser TOML completo.
+export function parsePyproject(text) {
+  const names = new Set();
+  const lines = String(text).replace(/\r/g, "").split("\n");
+  let table = "";
+  let inArray = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header && !inArray) {
+      table = header[1].trim();
+      continue;
+    }
+    if (table === "project") {
+      if (!inArray && /^dependencies\s*=\s*\[/.test(line)) inArray = true;
+      if (inArray) {
+        for (const m of line.matchAll(/["']([A-Za-z0-9][A-Za-z0-9._-]*)[^"']*["']/g)) names.add(normalizePy(m[1]));
+        if (/\]/.test(line.replace(/["'][^"']*["']/g, ""))) inArray = false;
+      }
+    } else if (/^tool\.poetry\.(group\.[^.]+\.)?dependencies$/.test(table)) {
+      const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)\s*=/.exec(line);
+      if (m && m[1].toLowerCase() !== "python") names.add(normalizePy(m[1]));
+    }
+  }
+  return [...names];
+}
+
+export function parseGoMod(text) {
+  const names = new Set();
+  let inBlock = false;
+  for (const raw of String(text).replace(/\r/g, "").split("\n")) {
+    const line = raw.trim();
+    if (/^require\s*\($/.test(line)) {
+      inBlock = true;
+      continue;
+    }
+    if (inBlock && line === ")") {
+      inBlock = false;
+      continue;
+    }
+    const single = /^require\s+(\S+)\s+v\S+/.exec(line);
+    const inside = inBlock ? /^(\S+)\s+v\S+/.exec(line) : null;
+    const m = single ?? inside;
+    if (m && !/\/\/\s*indirect/.test(line)) names.add(m[1]);
+  }
+  return [...names];
+}
+
+export function parseCargo(text) {
+  const names = new Set();
+  let table = "";
+  for (const raw of String(text).replace(/\r/g, "").split("\n")) {
+    const line = raw.trim();
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header) {
+      table = header[1].trim();
+      const inline = /^(?:dependencies|dev-dependencies)\.([A-Za-z0-9_-]+)$/.exec(table);
+      if (inline) names.add(inline[1]);
+      continue;
+    }
+    if (table === "dependencies" || table === "dev-dependencies") {
+      const m = /^([A-Za-z0-9_-]+)(?:\.workspace)?\s*=/.exec(line);
+      if (m) names.add(m[1]);
+    }
+  }
+  return [...names];
+}
+
+export const MANIFESTS = [
+  { file: "package.json", ecosystem: "npm", parse: parsePackageJson },
+  { file: "requirements.txt", ecosystem: "python", parse: parseRequirements },
+  { file: "pyproject.toml", ecosystem: "python", parse: parsePyproject },
+  { file: "go.mod", ecosystem: "go", parse: parseGoMod },
+  { file: "Cargo.toml", ecosystem: "rust", parse: parseCargo },
+];
+
+// Todo se sugiere salvo lo que está en la lista de descartes (con su motivo).
+export function classify(profiles, name) {
+  for (const { why, match } of profiles.skip) {
+    if (match.some((p) => new RegExp(p).test(name))) return { status: "descartada", why };
+  }
+  return { status: "sugerida", why: "Dependencia directa del proyecto." };
+}
+
+// Un proyecto suele tener su package.json (o similar) en una subcarpeta: app/, desktop/, packages/x…
+// Sin git se recorren las carpetas hasta MAX_DEPTH niveles.
+export const MAX_DEPTH = 3;
+const SKIP_DIRS = new Set(["node_modules", "vendor", "dist", "build", "out", "target", "venv", "coverage", "__pycache__", "apm_modules", "storybook-static"]);
+
+const skipped = (name) => name.startsWith(".") || SKIP_DIRS.has(name);
+
+// Carpetas del proyecto (relativas a la raíz), la raíz primero y por niveles. Sin ocultas ni de dependencias o build.
+export function projectDirs(root, maxDepth = MAX_DEPTH) {
+  const dirs = [""];
+  let level = [""];
+  for (let depth = 1; depth <= maxDepth; depth++) {
+    const next = [];
+    for (const rel of level) {
+      let entries = [];
+      try {
+        entries = readdirSync(join(root, rel), { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries.sort((x, y) => x.name.localeCompare(y.name))) {
+        if (!e.isDirectory() || skipped(e.name)) continue;
+        next.push(rel ? `${rel}/${e.name}` : e.name);
+      }
+    }
+    dirs.push(...next);
+    level = next;
+  }
+  return dirs;
+}
+
+// Rutas (relativas a la raíz) de los manifiestos que git conoce, a cualquier profundidad y sin lo que .gitignore ignora.
+// Devuelve null si la raíz no es un repositorio git o git no está instalado.
+function gitManifests(root) {
+  let out;
+  try {
+    out = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...MANIFESTS.map((m) => `:(glob)**/${m.file}`)], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+  return out.split("\0").filter(Boolean);
+}
+
+// Manifiestos del proyecto: [{rel, ecosystem, parse}], la raíz primero, luego por nivel, carpeta y orden de MANIFESTS.
+export function findManifests(root) {
+  const fromGit = gitManifests(root);
+  const rels = fromGit ?? projectDirs(root).flatMap((dir) => MANIFESTS.map(({ file }) => (dir ? `${dir}/${file}` : file)));
+  const found = [];
+  for (const rel of new Set(rels)) {
+    const parts = rel.split("/");
+    const index = MANIFESTS.findIndex((m) => m.file === parts[parts.length - 1]);
+    if (index === -1 || parts.slice(0, -1).some(skipped) || !existsSync(join(root, rel))) continue;
+    found.push({ rel, dir: parts.slice(0, -1).join("/"), depth: parts.length - 1, index });
+  }
+  found.sort((a, b) => a.depth - b.depth || a.dir.localeCompare(b.dir) || a.index - b.index);
+  return found.map(({ rel, index }) => ({ rel, ...MANIFESTS[index] }));
+}
+
+// --- Herramientas presentes ---
+
+export function toolsPresent(root, exists = existsSync) {
+  return Object.entries(TOOLS)
+    .filter(([, t]) => exists(join(root, t.agentsDir)))
+    .map(([tool]) => tool);
+}
+
+// --- Escritura y lectura de configs ---
+
+function readIfExists(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+}
+
+// Clave que agrupa los servidores MCP en cada formato JSON.
+export const serversKey = (format) => (format === "opencode" ? "mcp" : "mcpServers");
+
+function parseJsonFile(text, file) {
+  if (text === null || text.trim() === "") return {};
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new SetupDocsRagError(`${file} no es un JSON válido: no se toca. Arréglalo y repite.`, 3);
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw new SetupDocsRagError(`${file} no es un objeto JSON: no se toca.`, 3);
+  }
+  return data;
+}
+
+// Devuelve {text, result}. Solo cambia la clave del servidor; los demás MCP y claves quedan como estaban.
+export function setServerJson(text, entry, file, name, key = "mcpServers") {
+  const data = parseJsonFile(text, file);
+  if (data[key] !== undefined && (data[key] === null || typeof data[key] !== "object" || Array.isArray(data[key]))) {
+    throw new SetupDocsRagError(`${file}: «${key}» no es un objeto: no se toca.`, 3);
+  }
+  const current = data[key]?.[name];
+  if (current !== undefined && JSON.stringify(current) === JSON.stringify(entry)) return { text, result: "igual" };
+  data[key] = { ...(data[key] ?? {}), [name]: entry };
+  return { text: `${JSON.stringify(data, null, 2)}\n`, result: "cambiado" };
+}
+
+export function removeServerJson(text, file, name, key = "mcpServers") {
+  if (text === null) return { text: null, result: "ausente" };
+  const data = parseJsonFile(text, file);
+  if (!data[key] || typeof data[key] !== "object" || !(name in data[key])) return { text, result: "igual" };
+  delete data[key][name];
+  if (Object.keys(data[key]).length === 0) delete data[key];
+  if (Object.keys(data).length === 0) return { text: "", result: "cambiado" };
+  return { text: `${JSON.stringify(data, null, 2)}\n`, result: "cambiado" };
+}
+
+// --- opencode.jsonc: solo se lee ---
+
+// Quita los comentarios de un JSONC sin tocar lo que va dentro de las cadenas.
+const stripJsonComments = (text) => text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, string) => string ?? "");
+
+// ¿Declara `name` el opencode.jsonc que hay junto a este opencode.json?
+function jsoncDeclares(jsonPath, name) {
+  const text = readIfExists(`${jsonPath}c`);
+  return text !== null && new RegExp(`"${name}"\\s*:\\s*\\{`).test(stripJsonComments(text));
+}
+
+// Avisos para la persona: la skill no escribe en un .jsonc, y opencode lee los dos ficheros.
+export function jsoncNotes(jsonPath, file) {
+  return jsoncDeclares(jsonPath, DOCS_RAG_SERVER)
+    ? [`${file}c declara ${DOCS_RAG_SERVER} y no se modifica. opencode lee ese fichero además de ${file}: revísalo y quítalo a mano.`]
+    : [];
+}
+
+// --- Config TOML (Codex) ---
+
+// Marca cada línea que abre una tabla [x] fuera de cadenas multilínea.
+function tableHeaders(lines) {
+  let quote = null;
+  return lines.map((line) => {
+    if (quote) {
+      if (line.includes(quote)) quote = null;
+      return null;
+    }
+    const open = /("""|''')/.exec(line);
+    if (open && line.split(open[1]).length % 2 === 0) quote = open[1];
+    const m = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/.exec(line);
+    return !open && m ? m[1] : null;
+  });
+}
+
+// En TOML el nombre va entre comillas si lleva guion: [mcp_servers."docs-rag"].
+const tomlKey = (name) => (/^[A-Za-z0-9_]+$/.test(name) ? name : `"${name}"`);
+const isOurs = (header, name) => {
+  const base = `mcp_servers.${tomlKey(name)}`;
+  return header === base || header.startsWith(`${base}.`);
+};
+
+function dropServerToml(lines, name) {
+  const headers = tableHeaders(lines);
+  const out = [];
+  let skipping = false;
+  lines.forEach((line, i) => {
+    if (headers[i] !== null) skipping = isOurs(headers[i], name);
+    if (!skipping) out.push(line);
+  });
+  while (out.length && out[out.length - 1].trim() === "") out.pop();
+  return out;
+}
+
+const tomlString = (value) => JSON.stringify(String(value));
+
+// Tabla TOML de un servidor stdio: command, args y, si hay, env.
+export function tomlStdioBlock(name, { command, args = [], env = {} }) {
+  const body = [`[mcp_servers.${tomlKey(name)}]`, `command = ${tomlString(command)}`, `args = [${args.map(tomlString).join(", ")}]`];
+  const vars = Object.entries(env);
+  if (vars.length) body.push(`env = { ${vars.map(([k, v]) => `${k} = ${tomlString(v)}`).join(", ")} }`);
+  return body;
+}
+
+// Sustituye (o añade) la tabla del servidor `name` por las líneas `block`. Las demás tablas quedan igual.
+export function setServerTomlBlock(text, name, block) {
+  const eol = text?.includes("\r\n") ? "\r\n" : "\n";
+  const lines = (text ?? "").replace(/\r\n/g, "\n").split("\n");
+  const kept = dropServerToml(lines, name);
+  const next = [...kept, ...(kept.length ? [""] : []), ...block].join("\n") + "\n";
+  const out = next.replace(/\n/g, eol);
+  return { text: out, result: out === text ? "igual" : "cambiado" };
+}
+
+export function removeServerToml(text, name) {
+  if (text === null) return { text: null, result: "ausente" };
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const kept = dropServerToml(lines, name);
+  const out = kept.length ? kept.join("\n").replace(/\n/g, eol) + eol : "";
+  return { text: out, result: out === text ? "igual" : "cambiado" };
+}
+
+// --- Bloque de precedencia (delimitadores propios) ---
+
+// Los delimitadores son propios y distintos de los del bloque de librerías «Context7»
+// (delivery-workflow:context7), que es de otra skill: este script no lo toca.
+export const PRECEDENCE_START = "<!-- delivery-workflow:docs-precedencia -->";
+export const PRECEDENCE_END = "<!-- /delivery-workflow:docs-precedencia -->";
+
+export function precedenceBlock() {
+  return [
+    PRECEDENCE_START,
+    "## Precedencia de documentación",
+    "",
+    "Toda dependencia indexada en el RAG local se consulta en `docs-rag`, el MCP de este proyecto. `context7` respalda lo que el índice no cubra.",
+    "",
+    "Quien consulte `context7` con `docs-rag` activo dice en su respuesta qué paquete consultó y por qué: no está indexado, la versión indexada es distinta a la del proyecto o no tiene documentación descargable. Si el motivo es que el índice está desactualizado, recomienda lanzar `/setup-docs-rag`, cuyo `apply` solo indexa lo que cambió.",
+    PRECEDENCE_END,
+  ].join("\n");
+}
+
+function findBlock(text) {
+  const start = text.indexOf(PRECEDENCE_START);
+  if (start === -1) return null;
+  const endAt = text.indexOf(PRECEDENCE_END, start);
+  if (endAt === -1) return null;
+  return { start, end: endAt + PRECEDENCE_END.length };
+}
+
+// Sustituye el bloque ya presente (un segundo apply lo reemplaza) o lo añade al final del fichero.
+export function setPrecedence(text) {
+  const block = precedenceBlock();
+  if (text === null || text.trim() === "") return { text: `${block}\n`, result: "cambiado" };
+  const found = findBlock(text);
+  if (found) {
+    const next = text.slice(0, found.start) + block + text.slice(found.end);
+    return { text: next, result: next === text ? "igual" : "cambiado" };
+  }
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const sep = text.endsWith("\n") ? eol : eol + eol;
+  return { text: `${text}${sep}${block.replace(/\n/g, eol)}${eol}`, result: "cambiado" };
+}
+
+// Retira el bloque de precedencia; el resto del fichero queda como estaba.
+export function removePrecedence(text) {
+  if (text === null) return { text: null, result: "ausente" };
+  const found = findBlock(text);
+  if (!found) return { text, result: "igual" };
+  const before = text.slice(0, found.start).replace(/\s+$/, "");
+  const after = text.slice(found.end).replace(/^\s+/, "");
+  const joined = before && after ? `${before}\n\n${after}` : before || after;
+  return { text: joined ? `${joined.replace(/\n*$/, "")}\n` : "", result: "cambiado" };
+}
+
+// --- Estado de docs-rag en la config del proyecto ---
+
+// ¿Declara este texto de config el servidor `name`? Un JSON que no se entiende cuenta como no registrado.
+export function serverRegistered(text, format, name) {
+  if (text === null) return false;
+  if (format === "toml") return tableHeaders(text.replace(/\r\n/g, "\n").split("\n")).some((h) => h !== null && isOurs(h, name));
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  return data?.[serversKey(format)]?.[name] !== undefined;
+}
+
+// ¿Está docs-rag registrado en la config del proyecto de la herramienta?
+export function docsRagRegistered(root, tool) {
+  const t = TOOLS[tool];
+  return serverRegistered(readIfExists(join(root, t.projectConfigFile)), t.format, DOCS_RAG_SERVER);
+}
+
+// Quita el servidor `name` del archivo de config `path` y borra el archivo si se queda vacío. Devuelve {file, result}.
+export function removeServerFromFile(path, tool, file, name) {
+  const { format } = TOOLS[tool];
+  const { text, result } = format === "toml" ? removeServerToml(readIfExists(path), name) : removeServerJson(readIfExists(path), file, name, serversKey(format));
+  if (result === "cambiado") {
+    if (text === "") rmSync(path, { force: true });
+    else writeAtomic(path, text);
+  }
+  return { file, result };
+}
 
 // --- Versiones ---
 
@@ -303,7 +740,7 @@ export function detectRuntimes(root) {
 
 // --- Inventario ---
 
-// Dependencias directas con versión, descartes y runtimes. Reutiliza la búsqueda de manifiestos de setup-context7.
+// Dependencias directas con versión, descartes y runtimes, sobre la búsqueda de manifiestos de esta skill.
 export function buildInventory({ root, profiles = loadProfiles() }) {
   const warnings = [];
   const manifests = [];
@@ -441,7 +878,7 @@ function removeDocsRag(path, tool, file) {
   return { file, result: resultInEnglish(result) };
 }
 
-// Registra docs-rag en la config del proyecto. No toca los demás servidores: context7 lo quita registerTools.
+// Registra docs-rag en la config del proyecto. No toca los demás servidores.
 export function registerServer({ root, tool }) {
   const t = TOOLS[tool];
   const file = projectFile(tool);
@@ -455,11 +892,6 @@ export function registerServer({ root, tool }) {
 
 export function unregisterServer({ root, tool }) {
   return removeDocsRag(join(root, projectFile(tool)), tool, projectFile(tool));
-}
-
-// Quita el registro de usuario que dejaban las versiones anteriores (la #64 lo escribía en ~/).
-export function unregisterUserServer({ home, tool }) {
-  return removeDocsRag(userConfigPath(home, tool), tool, displayPath(tool, home));
 }
 
 function writeAtomic(path, text) {
@@ -493,19 +925,18 @@ export function buildRequest(inventory, { libs = [], withRuntimes = true } = {})
 
 export const USAGE = [
   "Uso: setup-docs-rag.mjs <detect|apply|reset> [opciones]",
-  "  detect        Inventario (dependencias con versión, runtimes, descartes), requisitos, índice y canal de cada herramienta (JSON).",
-  "  apply         Arranca Qdrant, descarga el modelo, instala el MCP en .docs-rag/, indexa lo que haya cambiado, registra docs-rag en la config del proyecto y quita Context7 (canal único).",
-  "  reset         Quita el MCP docs-rag de la config del proyecto. Con --drop-index borra también la colección y .docs-rag/.",
-  "Opciones: --libs a,b,c  --no-runtimes  --target opencode|cursor|claude|codex  --drop-index  --root RUTA  --home RUTA",
+  "  detect        Inventario (dependencias con versión, runtimes, descartes), requisitos, índice y registro de docs-rag en la config del proyecto (JSON).",
+  "  apply         Arranca Qdrant, descarga el modelo, instala el MCP en .docs-rag/, indexa lo que haya cambiado, registra docs-rag en la config del proyecto y escribe el bloque de precedencia.",
+  "  reset         Quita el MCP docs-rag de la config del proyecto y retira el bloque de precedencia. Con --drop-index borra también la colección y .docs-rag/.",
+  "Opciones: --libs a,b,c  --no-runtimes  --target opencode|cursor|claude|codex  --drop-index  --root RUTA",
 ].join("\n");
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const opts = { command, root: null, home: null, target: null, libs: [], withRuntimes: true, dropIndex: false };
+  const opts = { command, root: null, target: null, libs: [], withRuntimes: true, dropIndex: false };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === "--root") opts.root = rest[++i];
-    else if (a === "--home") opts.home = rest[++i];
     else if (a === "--target") opts.target = rest[++i];
     else if (a === "--libs") opts.libs = [...new Set([...opts.libs, ...parseLibs(rest[++i])])];
     else if (a === "--no-runtimes") opts.withRuntimes = false;
@@ -529,12 +960,12 @@ function selectTools(opts, root) {
   return [opts.target];
 }
 
-export async function detect({ root, home, tools, run = tryRun }) {
+export async function detect({ root, tools, run = tryRun }) {
   return {
     inventory: buildInventory({ root }),
     requirements: await checkRequirements(run),
     index: indexState(root),
-    tools: tools.map((tool) => ({ tool, name: TOOLS[tool].name, configFile: projectFile(tool), channel: channelOf(home, tool, root) })),
+    tools: tools.map((tool) => ({ tool, name: TOOLS[tool].name, configFile: projectFile(tool), registered: docsRagRegistered(root, tool) })),
   };
 }
 
@@ -612,33 +1043,29 @@ function runIndexer(root, extra = []) {
   });
 }
 
-// Solo hay un canal de documentación: registra docs-rag en el proyecto y quita Context7 (su MCP de la config de
-// usuario y su regla del proyecto) y el docs-rag de usuario de versiones anteriores. Notas para la persona.
-export function registerTools({ root, home, tools }) {
-  const legacyApp = existsSync(join(home, RAG_DIR));
-  const context7 = removeContext7({ root, home, tools });
+// Registra docs-rag en la config del proyecto y escribe el bloque de precedencia en la regla de cada
+// herramienta (opencode, Cursor y Codex comparten AGENTS.md). No toca ninguna config de usuario ni el
+// bloque de librerías «Context7», que es de otra skill. Notas para la persona.
+export function registerTools({ root, tools }) {
+  const configs = tools.map((tool) => registerServer({ root, tool }));
+  const rules = new Map();
+  for (const file of new Set(tools.map((tool) => TOOLS[tool].ruleFile))) {
+    const { text, result } = setPrecedence(readIfExists(join(root, file)));
+    if (result === "cambiado") writeAtomic(join(root, file), text);
+    rules.set(file, { file, result: resultInEnglish(result) });
+  }
   return tools.map((tool, index) => {
     const t = TOOLS[tool];
-    const config = registerServer({ root, tool });
-    const legacy = unregisterUserServer({ home, tool });
-    const removed = context7[index];
-    const context7Removed = { config: { file: removed.config.file, result: resultInEnglish(removed.config.result) }, rule: { file: removed.rule.file, result: resultInEnglish(removed.rule.result) } };
+    const config = configs[index];
     const notes = [];
-    if (context7Removed.config.result === "changed") {
-      notes.push(`Se ha quitado context7 de ${removed.config.file}: el canal de documentación pasa a ser docs-rag. Esa config es de usuario, así que ${t.name} deja de usar Context7 también en tus otros proyectos. Para volver, lanza /setup-context7.`);
-    }
-    if (context7Removed.rule.result === "changed") notes.push(`Se ha quitado la regla de Context7 de ${removed.rule.file}.`);
-    notes.push(...removed.notes);
     if (t.format === "opencode") notes.push(...jsoncNotes(join(root, projectFile(tool)), projectFile(tool)));
-    if (legacy.result === "changed") notes.push(`Se ha quitado docs-rag de ${legacy.file}: ahora se registra en ${config.file} del proyecto.`);
-    if (legacyApp && index === 0) notes.push(`~/${RAG_DIR}/ es de una versión anterior y ya no se usa. Bórralo si ningún otro proyecto lo necesita.`);
     notes.push(`${config.file} usa rutas relativas al proyecto. Si lo subes a git, quien no haya lanzado /setup-docs-rag verá un MCP docs-rag que no arranca.`);
     notes.push(`Recarga ${t.name} para que cargue el MCP docs-rag.`);
-    return { tool, name: t.name, config, context7Removed, notes };
+    return { tool, name: t.name, config, rule: rules.get(t.ruleFile), notes };
   });
 }
 
-export async function apply({ root, home, tools, libs, withRuntimes }) {
+export async function apply({ root, tools, libs, withRuntimes }) {
   const req = await checkRequirements();
   const faltan = ["docker", "ollama", "uv"].filter((k) => !req[k].ok);
   if (faltan.length) throw new SetupDocsRagError(`Faltan requisitos: ${faltan.map((k) => req[k].detail).join(" ")} No se ha tocado nada.`, 3);
@@ -650,15 +1077,23 @@ export async function apply({ root, home, tools, libs, withRuntimes }) {
   const model = await ensureModel();
   await installApp(root);
   const index = await runIndexer(root);
-  return { qdrant, model, index, warnings: inventory.warnings, tools: registerTools({ root, home, tools }) };
+  return { qdrant, model, index, warnings: inventory.warnings, tools: registerTools({ root, tools }) };
 }
 
-export async function reset({ root, home, tools, dropIndex }) {
-  const results = tools.map((tool) => {
-    const config = unregisterServer({ root, tool });
-    const legacy = unregisterUserServer({ home, tool });
-    return { tool, name: TOOLS[tool].name, config, removedFromUserConfig: legacy.result === "changed" };
-  });
+export async function reset({ root, tools, dropIndex }) {
+  const configs = tools.map((tool) => unregisterServer({ root, tool }));
+  // Sin docs-rag, la documentación vuelve a context7, ya registrado por `apm install`: sin ritual de vuelta.
+  const rules = new Map();
+  for (const file of new Set(tools.map((tool) => TOOLS[tool].ruleFile))) {
+    const path = join(root, file);
+    const { text, result } = removePrecedence(readIfExists(path));
+    if (result === "cambiado") {
+      if (text === "") rmSync(path, { force: true });
+      else writeAtomic(path, text);
+    }
+    rules.set(file, { file, result: resultInEnglish(result) });
+  }
+  const results = tools.map((tool, index) => ({ tool, name: TOOLS[tool].name, config: configs[index], rule: rules.get(TOOLS[tool].ruleFile) }));
   let index = null;
   if (dropIndex) {
     const { app } = appDirs(root);
@@ -679,12 +1114,11 @@ export async function run(argv) {
   const opts = parseArgs(argv);
   if (!["detect", "apply", "reset"].includes(opts.command)) throw new SetupDocsRagError(USAGE, 2);
   const root = await resolveRoot(opts);
-  const home = resolve(opts.home ?? homedir());
   const tools = selectTools(opts, root);
   if (tools.length === 0) throw new SetupDocsRagError("No hay carpetas de agentes en este proyecto (.opencode/agents, .cursor/agents, .claude/agents, .codex/agents). Ejecuta apm install antes.", 3);
-  if (opts.command === "detect") return JSON.stringify(await detect({ root, home, tools }), null, 2);
-  if (opts.command === "reset") return JSON.stringify(await reset({ root, home, tools, dropIndex: opts.dropIndex }), null, 2);
-  return JSON.stringify(await apply({ root, home, tools, libs: opts.libs, withRuntimes: opts.withRuntimes }), null, 2);
+  if (opts.command === "detect") return JSON.stringify(await detect({ root, tools }), null, 2);
+  if (opts.command === "reset") return JSON.stringify(await reset({ root, tools, dropIndex: opts.dropIndex }), null, 2);
+  return JSON.stringify(await apply({ root, tools, libs: opts.libs, withRuntimes: opts.withRuntimes }), null, 2);
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

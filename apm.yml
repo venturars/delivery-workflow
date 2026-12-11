@@ -14,3 +14,13 @@ dependencies:
       transport: stdio
       command: npx
       args: ["-y", "@cyanheads/eur-lex-mcp-server@0.21.0"]
+    - name: context7
+      registry: false
+      transport: stdio
+      command: npx
+      args: ["-y", "@upstash/context7-mcp@4.9.9"]
+      # Solo el nombre de la variable, nunca su valor: apm la traduce a la forma de cada
+      # herramienta al escribir la config del proyecto. Sin clave, el servidor funciona
+      # con el límite por defecto; con ella, se carga el .env antes de abrir el editor.
+      env:
+        CONTEXT7_API_KEY: "${CONTEXT7_API_KEY}"
