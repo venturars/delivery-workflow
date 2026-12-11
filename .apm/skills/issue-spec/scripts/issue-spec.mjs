@@ -723,6 +723,13 @@ async function execute(
     if (api) return createNote(api, number, text);
     return withTemporary(text, (path) => call(["issue", "comment", number, ...repo, "--body-file", path]));
   };
+  // La dirección del comentario recién publicado, para enlazarlo. Vacía si el forge no la da.
+  const commentUrl = async (posted) => {
+    if (!api) return String(posted ?? "").match(/https?:\/\/\S+/)?.[0] ?? "";
+    if (!posted?.id) return "";
+    const issueUrl = (await getIssue(api, number).catch(() => null))?.web_url;
+    return issueUrl ? `${issueUrl}#note_${posted.id}` : "";
+  };
   // La cuenta del token: el FORGE_TOKEN del .env, con el que gh.sh lanza gh y gitlab.mjs llama a la API.
   const viewerLogin = async () => {
     if (api) return (await whoami(api)).username;
@@ -902,8 +909,9 @@ async function execute(
     if (!file) throw new IssueSpecError("Indica el fichero del comentario.", 1);
     const text = await readFile(file, "utf8");
     validateComment(text);
-    await postComment(text);
-    return `Issue #${number}: comentario publicado.`;
+    const posted = await postComment(text);
+    const url = await commentUrl(posted);
+    return url ? `Issue #${number}: comentario publicado: ${url}` : `Issue #${number}: comentario publicado.`;
   }
   if (command === "rounds") {
     const all = await roundNotes(options.revision ? (await source()).id : null);

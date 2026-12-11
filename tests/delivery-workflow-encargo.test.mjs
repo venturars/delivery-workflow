@@ -189,15 +189,20 @@ const formatting = (agent) => {
   return text.split(/\d+\. \*\*Formateo:\*\*/)[1].split("\n\n## ")[0];
 };
 
-test("agentes_del_ciclo_devuelven_cinco_lineas_y_reporte", () => {
+test("agentes_del_ciclo_devuelven_diez_lineas_y_reporte", () => {
   for (const agent of REPORT_AGENTS) {
     const f = formatting(agent);
     assert.match(f, /reporte completo en el fichero de la línea `Reporte:` del encargo, fuera del repositorio/, agent);
-    assert.match(f, /como mucho 5 líneas/, agent);
+    assert.ok(f.includes(`con la primera línea \`<!-- Reporte ${agent} -->\``), `${agent}: cabecera del reporte`);
+    assert.match(f, /Publícalo en la issue con `node "<carpeta de la skill issue-spec>\/scripts\/issue-spec\.mjs" comment N FICHERO`, que devuelve el enlace del comentario/, agent);
+    assert.match(f, /sin repetir el encargo, la spec ni el plan/, agent);
+    assert.match(f, /como mucho 10 líneas/, agent);
+    assert.doesNotMatch(f, /como mucho 5 líneas/, agent);
     assert.match(f, /recuento de tus listas en una línea/, agent);
-    assert.match(f, /la ruta del fichero de reporte/, agent);
+    assert.match(f, /el enlace al comentario del reporte, o la ruta del fichero si no pudiste publicarlo/, agent);
+    assert.match(f, /uno por línea con `fichero:línea`; si no caben, los primeros y «N más en el reporte»/, agent);
     assert.match(f, /citan `fichero:línea`/, agent);
-    assert.match(f, /el chat da solo el recuento y el fichero los lleva todos, uno por línea/, agent);
+    assert.match(f, /el chat da el recuento y los primeros, y el fichero los lleva todos, uno por línea/, agent);
   }
   assert.match(formatting("code-developer"), /resultado de linter, formateador y fronteras/);
   assert.match(formatting("code-developer"), /documentación ha quedado desfasada con su motivo/);
@@ -209,8 +214,8 @@ test("agentes_del_ciclo_devuelven_cinco_lineas_y_reporte", () => {
   assert.match(ct, /«Observaciones de documentación» y las «Observaciones de redacción» en dos listas separadas/);
   assert.match(ct, /`CL-NN`/);
   const ctText = readFileSync(join(AGENTS, "concept-tester.agent.md"), "utf8");
-  assert.match(ctText, /no edita el repositorio ni la issue/);
-  assert.match(ctText, /El único fichero que escribe es su reporte, en la ruta de `Reporte:` del encargo/);
+  assert.match(ctText, /no edita el repositorio ni el cuerpo de la issue/);
+  assert.match(ctText, /El único fichero que escribe es su reporte, en la ruta de `Reporte:` del encargo, que publica como comentario de la issue/);
 });
 
 test("agentes_del_ciclo_sin_reporte_devuelven_todo", () => {
@@ -429,7 +434,9 @@ test("encargo_del_ciclo_trae_reporte", () => {
   }
   assert.match(para, /fuera del repositorio/, "el fichero vive fuera del repositorio");
   assert.match(para, /uno por llamada/, "un fichero por llamada");
-  assert.match(para, /5 líneas/, "el agente devuelve 5 líneas al chat");
+  assert.match(para, /como mucho 10 líneas: el veredicto, sus hallazgos con `fichero:línea` y el enlace al comentario/, "el agente devuelve hasta 10 líneas al chat");
+  assert.match(para, /lo publica en la issue con `issue-spec comment` \(primera línea `<!-- Reporte <agente> -->`\)/, "el reporte se publica en la issue");
+  assert.match(para, /toman las listas de esas líneas y enlazan el reporte; si el agente dice que no caben, toman las que faltan del fichero/, "el fichero solo si no caben");
   assert.match(para, /no puede escribirlo o el encargo no trae `Reporte:`, devuelve el reporte completo en el chat/, "vuelta al chat sin fichero");
   assert.match(para, /`legal-advisor`/, "el encargo de legal-advisor toma las listas del fichero");
   assert.match(para, /la ronda siguiente/, "el encargo de la ronda siguiente toma las listas del fichero");
@@ -438,11 +445,15 @@ test("encargo_del_ciclo_trae_reporte", () => {
 function assertReadsListsFromReport(name, text, marker) {
   assert.ok(text, `${name}: el paso existe`);
   assert.ok(text.includes(marker), `${name}: construye ${marker}`);
-  assert.match(text, /las 5 líneas de cada agente/, `${name}: usa las 5 líneas de cada agente`);
-  for (const field of ["veredicto", "recuento de sus listas", "ruta del reporte", "huella si cambió"]) {
-    assert.ok(text.includes(field), `${name}: las 5 líneas traen ${field}`);
+  assert.match(text, /las líneas que devolvió cada agente/, `${name}: usa las líneas que devolvió cada agente`);
+  for (const field of ["veredicto", "recuento de sus listas", "sus hallazgos con `fichero:línea`", "enlace a su reporte", "huella si cambió"]) {
+    assert.ok(text.includes(field), `${name}: las líneas traen ${field}`);
   }
-  assert.match(text, /lee el fichero de la línea `Reporte:` del encargo: las listas no caben en las 5 líneas/, `${name}: las listas salen del fichero`);
+  assert.match(
+    text,
+    /No leas el fichero de la línea `Reporte:` del encargo: solo si el agente dice que sus hallazgos no caben en lo que devolvió, toma de ese fichero los que faltan/,
+    `${name}: el fichero solo para lo que no cabe`,
+  );
   assert.ok(
     text.includes("Si ese fichero no existe o el agente devolvió el reporte completo en el chat, las toma de su respuesta"),
     `${name}: vuelve al chat si no hay fichero`,

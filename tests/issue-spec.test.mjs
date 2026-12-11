@@ -790,6 +790,27 @@ test("comment no publica una marca de ronda o de cierre mal escrita", async () =
   }
 });
 
+test("comment devuelve la dirección del comentario para enlazar el reporte", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "issue-spec-url-"));
+  const file = join(dir, "reporte.md");
+  await writeFile(file, "<!-- Reporte code-tester -->\nVeredicto: pasa\n");
+  const url = "https://github.com/o/r/issues/7#issuecomment-123";
+  const call = async (args) => (args[1] === "comment" ? `${url}\n` : "");
+  assert.equal(await run(["comment", "7", file], { run: call }), `Issue #7: comentario publicado: ${url}`);
+  // Sin dirección en la salida del forge, el mensaje de siempre.
+  assert.equal(await run(["comment", "7", file], { run: async () => "" }), "Issue #7: comentario publicado.");
+
+  const gitlab = {
+    scoped: (path) => path,
+    request: async (method, path) =>
+      method === "POST" ? { data: { id: 42 } } : { data: { web_url: "https://gitlab.com/g/p/-/issues/7" } },
+  };
+  assert.equal(
+    await run(["comment", "7", file], { gitlab }),
+    "Issue #7: comentario publicado: https://gitlab.com/g/p/-/issues/7#note_42",
+  );
+});
+
 const FULL = `${TOP}\n\n## Spec\n\nS\n\n## Plan\n\nP\n\n## Tasks\n\n### Fase 2: Implementación\n\n- [ ] **TASK-02:** Código\n  - **Agente:** \`code-developer\`\n- [ ] **TASK-03:** Más código\n  - **Agente:** \`code-developer\`\n\n### Fase 3: Verificación\n\n- [ ] **TASK-04:** Tests\n  - **Agente:** \`code-tester\`\n`;
 
 test("read admite varias secciones y --task", async () => {

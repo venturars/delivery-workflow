@@ -1,6 +1,6 @@
 # Revisar una pull request
 
-`/review-pr` revisa una pull request contigo cuando lo pides, tuya o de otra persona. La revisan dos agentes con modelos distintos y un tercero decide el resultado. Usa el token del [fichero `.env`](../README.md#el-fichero-env), en GitHub y en [GitLab](GITLAB.md). En GitLab, la pull request es el merge request. Los pasos que sigue el agente están en la skill [`review-pr`](../.apm/skills/review-pr/SKILL.md).
+`/review-pr` revisa una pull request contigo cuando lo pides, tuya o de otra persona. La revisan dos agentes con modelos distintos y un tercero decide el resultado. Usa el token del [fichero `.env`](../README.md#el-fichero-env), en GitHub y en [GitLab](GITLAB.md). En GitLab, la pull request es el merge request. Lánzala en un chat nuevo: el chat de una issue ya lleva su contexto. Los pasos que sigue el agente están en la skill [`review-pr`](../.apm/skills/review-pr/SKILL.md).
 
 ## Antes de la primera revisión
 
