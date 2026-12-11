@@ -33,7 +33,6 @@ Sustituye `<carpeta de la skill NOMBRE>` por la ruta de la fila de la tabla (mis
 Ejemplos frecuentes:
 
 - **issue-spec:** `node "<carpeta de la skill issue-spec>/scripts/issue-spec.mjs" …`
-- **setup-context7 detect:** `node "<carpeta de la skill setup-context7>/scripts/setup-context7.mjs" detect`
 - **review-pr (carpeta de reportes):** `node "<carpeta de la skill review-pr>/scripts/create-report-dir.mjs" …` (misma ruta bajo `.agents/skills/` o `.claude/skills/`)
 
 ## Reglas de proyecto por herramienta

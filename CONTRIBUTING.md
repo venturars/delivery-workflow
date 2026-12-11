@@ -53,9 +53,9 @@ Cualquier otro cambio, y todo cambio de diseño del paquete, necesita una issue 
 
 | Qué | Formato | Idioma |
 | --- | --- | --- |
-| Título de issue y de pull request | Empieza por un verbo con mayúscula (`Add`, `Fix`). Menos de 72 caracteres, solo ASCII, sin punto final, sin tipo delante y sin número de issue. Ejemplo: `Fix the manifest search in setup-context7`. | Inglés |
+| Título de issue y de pull request | Empieza por un verbo con mayúscula (`Add`, `Fix`). Menos de 72 caracteres, solo ASCII, sin punto final, sin tipo delante y sin número de issue. Ejemplo: `Fix the manifest search in setup-docs-rag`. | Inglés |
 | Cuerpo de issue y de pull request, y documentación | Con la skill [say-it-straight](.apm/skills/say-it-straight/SKILL.md). La pull request lleva una línea `Closes #N`. | Español |
-| Rama | `número-tipo-descripcion`, en minúsculas y con guiones. Ejemplo: `44-fix-setup-context7-subfolders`. | Inglés |
+| Rama | `número-tipo-descripcion`, en minúsculas y con guiones. Ejemplo: `44-fix-setup-docs-rag-subfolders`. | Inglés |
 | Commit | `tipo: qué hace el cambio`, en imperativo, con la descripción en minúscula y sin punto final. Si rompe algo que ya funcionaba, `tipo!:` y `BREAKING CHANGE:` en el cuerpo. | Inglés |
 
 El tipo de la tarea es el mismo en la etiqueta de la issue y en la rama: `feat`, `fix`, `docs`, `refactor`, `test`, `chore` o `knowledge`. Los commits siguen [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/) con el tipo de la tarea o, si describe mejor el trozo, `build`, `ci`, `perf`, `style` o `revert`. Elige el que describe el cambio: el release lee los commits para decidir la versión. La regla del mensaje está en [`check-commit.sh`](.apm/skills/commit-changes/scripts/check-commit.sh). Los commits de merge no se comprueban.

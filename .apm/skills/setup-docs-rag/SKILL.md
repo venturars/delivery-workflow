@@ -5,11 +5,11 @@ description: "Configura el RAG local de documentación: indexa las versiones fij
 
 ### Herramienta: SETUP_DOCS_RAG
 
-- **Descripción**: Úsala para dejar el RAG local como canal de documentación del proyecto. Hace cuatro cosas:
+- **Descripción**: Úsala para montar el RAG local de documentación del proyecto, que convive con el `context7` que `apm install` registra en la config del proyecto. Hace cuatro cosas:
   - Lee los manifiestos y lockfiles del proyecto y saca cada dependencia y cada runtime fijado con su versión.
   - Descarga la documentación oficial de esa versión y la trocea con los metadatos de su tipo de documentación.
   - La indexa en un Qdrant local con `nomic-embed-text` (Ollama).
-  - Instala el MCP `docs-rag` en `.docs-rag/` y lo registra en la config del proyecto de cada herramienta.
+  - Instala el MCP `docs-rag` en `.docs-rag/`, lo registra en la config del proyecto de cada herramienta y escribe la regla de precedencia en `AGENTS.md` o `CLAUDE.md`.
 
   La receta está en `docs/research/rag-documentacion-python-3.15.pdf` del repositorio de delivery-workflow. Funciona en la herramienta donde instalaste el paquete con APM.
 - **Comando de Terminal**: `node "<carpeta de esta skill>/scripts/setup-docs-rag.mjs" ORDEN [OPCIONES]`, desde la raíz del repositorio.
@@ -20,9 +20,9 @@ La carpeta de esta skill es la que contiene este `SKILL.md`. Rutas por herramien
 
 - El código del MCP, su entorno Python y el índice van en `.docs-rag/` (`app/`, `venv/`, `inventory.json`, `request.json` y `docs/`). La carpeta trae su propio `.gitignore` con `*`.
 - El registro va en la config del proyecto: `opencode.json` (opencode), `.mcp.json` (Claude Code), `.cursor/mcp.json` (Cursor) y `.codex/config.toml` (Codex). La entrada usa rutas relativas al proyecto, sin rutas de este ordenador. La de opencode arranca con `bash` y va antes a la raíz del repositorio git, porque opencode lanza el servidor en la carpeta desde la que se abre. La skill no toca el `.gitignore` del proyecto: cada proyecto decide si sube esos ficheros.
-- Solo hay un canal de documentación. `apply` quita `context7` de la config de usuario y la regla «Context7» de `AGENTS.md` o `CLAUDE.md`. Esa config es de usuario: la herramienta deja de usar Context7 también en los demás proyectos del ordenador. Para volver, `/setup-context7`, que quita `docs-rag` del proyecto.
-- `apply` quita el `docs-rag` que versiones anteriores dejaban en `~/.claude.json`, `~/.cursor/mcp.json` y `~/.codex/config.toml`. `~/.docs-rag/` ya no se usa y no se borra solo.
-- Un `opencode.jsonc` que declare `context7` o `docs-rag` no se modifica: `apply` lo avisa en las `notes`.
+- `docs-rag` es un extra opcional que convive con `context7`, registrado por `apm install` en la config del proyecto. Esta skill no toca `context7` ni ninguna config de usuario: sin `docs-rag`, la documentación queda en `context7` sin ningún paso extra.
+- `apply` escribe la regla de precedencia en `AGENTS.md` o `CLAUDE.md`, en su propio bloque delimitado (`<!-- delivery-workflow:docs-precedencia -->` … `<!-- /delivery-workflow:docs-precedencia -->`): lo indexado se consulta en `docs-rag` y `context7` respalda el resto, con la cláusula de que quien consulte `context7` diga qué paquete y por qué. El bloque de librerías «Context7» (`<!-- delivery-workflow:context7 -->`) es de otra skill y nunca se toca. `reset` retira el bloque de precedencia.
+- Un `opencode.jsonc` que declare `docs-rag` no se modifica: `apply` lo avisa en las `notes`.
 - `apm install` no lee ni cambia nada de esto.
 
 #### Especificación de Argumentos
@@ -36,17 +36,17 @@ La carpeta de esta skill es la que contiene este `SKILL.md`. Rutas por herramien
        - `manifests` y `warnings`.
      - `requirements`: `docker`, `ollama`, `uv`, `model` y `qdrant`, cada uno con `ok` y `detail`.
      - `index`: si ya hay índice (`exists`), cuántos paquetes están `indexed`, cuáles quedaron en `no_docs` y por qué, y los `chunks`. `legacy: true` si solo hay un índice del formato anterior.
-     - `tools`: el fichero de config del proyecto y el canal actual de cada herramienta (`context7`, `docs-rag`, `none` o, si alguien editó la config a mano, `both`; `apply` lo deja en `docs-rag`).
+     - `tools`: el fichero de config del proyecto y si `docs-rag` está registrado en cada herramienta (`registered`).
    - `apply`: hace todo el proceso:
      1. Comprueba los requisitos. Si falta alguno, para sin tocar nada.
      2. Escribe `.docs-rag/request.json`.
      3. Usa el Qdrant que ya responda en `localhost:6333` (`qdrant: "existing"`). Si no hay ninguno, arranca el contenedor `docs-rag-qdrant`. Después descarga `nomic-embed-text` si no está (`model`: `unchanged` o `downloaded`).
      4. Instala el código en `.docs-rag/app` y su entorno en `.docs-rag/venv`.
      5. Indexa solo lo que cambió: lo nuevo, las versiones distintas y lo que ya no está. Un índice del formato anterior (`.docs-rag/inventario.json`) se borra y se indexa todo de nuevo.
-     6. Registra `docs-rag` en la config del proyecto de cada herramienta, quita Context7 (su MCP de la config de usuario y su regla del proyecto, en `context7Removed`) y quita el `docs-rag` de usuario de versiones anteriores.
+     6. Registra `docs-rag` en la config del proyecto de cada herramienta (sin tocar los demás servidores ni ninguna config de usuario) y escribe el bloque de precedencia en `AGENTS.md` o `CLAUDE.md`. Si el bloque ya estaba, se reemplaza; el bloque de librerías «Context7» se conserva.
 
      Repetirlo sin cambios no descarga ni embebe nada.
-   - `reset`: quita el MCP `docs-rag` de la config del proyecto (y de la de usuario, si queda de una versión anterior). Con `--drop-index` borra también la colección de Qdrant y la carpeta `.docs-rag/` entera.
+   - `reset`: quita el MCP `docs-rag` de la config del proyecto y retira el bloque de precedencia. Sin `docs-rag`, la documentación vuelve a `context7`, ya registrado por `apm install`, sin ningún paso extra. Con `--drop-index` borra también la colección de Qdrant y la carpeta `.docs-rag/` entera.
 2. **`--libs a,b,c`** _(Opcional)_: solo esas dependencias. Sin la opción, todas las del inventario con versión. Lo que ya estaba indexado y no se pide se borra del índice.
 3. **`--no-runtimes`** _(Opcional)_: no indexa la documentación de los runtimes.
 4. **`--target opencode|cursor|claude|codex`** _(Opcional)_: una sola herramienta. Por defecto, todas las que tengan carpeta de agentes.
@@ -62,8 +62,7 @@ La carpeta de esta skill es la que contiene este `SKILL.md`. Rutas por herramien
   2. Muestra el inventario:
      - Una tabla con paquete, ecosistema, versión y origen: primero los runtimes, después las dependencias.
      - Debajo, en una línea, las `discarded` con su `reason` y los `warnings`.
-     - Si ya hay índice, di cuántos paquetes tiene, cuáles están en `no_docs` y el canal actual de cada herramienta. Si `index.legacy` es `true`, avisa de que se indexará todo de nuevo.
-     - Si el `channel` de alguna herramienta es `context7` o `both`, avisa de que Context7 dejará de usarse en esa herramienta, también en los demás proyectos del ordenador, hasta lanzar `/setup-context7`.
+     - Si ya hay índice, di cuántos paquetes tiene, cuáles están en `no_docs` y si `docs-rag` está registrado en la config del proyecto de cada herramienta. Si `index.legacy` es `true`, avisa de que se indexará todo de nuevo.
   3. Pregunta **una vez**: «¿Indexo esto? [Enter = sí | nombre de un paquete para quitarlo | "sin runtimes"]». Repite hasta que acepte.
   4. Avisa de lo que tarda la primera vez: descarga Qdrant, el modelo de embeddings, el reordenador y la documentación, y luego embebe. Después, lanza `apply` con `--libs` solo si la persona quitó algo. El progreso sale por stderr.
   5. Muestra el resultado:
