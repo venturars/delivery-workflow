@@ -14,7 +14,7 @@ Necesitas `git`, [GitHub CLI](https://cli.github.com), Node, APM y un `.env` con
 
 ## Trabajar en este repositorio
 
-Este repositorio es el paquete: su fuente son las skills y los agentes de `.apm/`. No instales aquí `venturars/delivery-workflow`, que es para [otro proyecto](README.md#instalar-el-paquete). Despliega la copia local para tener los agentes y las skills del flujo (`/delivery-workflow`, `/check-status`, `say-it-straight`…) mientras lo cambias.
+Este repositorio es el paquete: su fuente son las skills y los agentes de `.apm/`. No instales aquí `venturars/delivery-workflow`, que es para [otro proyecto](docs/INSTALLATION.md#instalar-el-paquete). Despliega la copia local para tener los agentes y las skills del flujo (`/delivery-workflow`, `/check-status`, `say-it-straight`…) mientras lo cambias.
 
 1. Clona el repositorio y entra en su raíz.
 2. Despliega el paquete local en tu herramienta (`opencode`, `claude`, `cursor`, `codex` o varias separadas por comas):
@@ -23,7 +23,7 @@ Este repositorio es el paquete: su fuente son las skills y los agentes de `.apm/
    apm install --target opencode
    ```
 
-3. Crea el `.env` con tu token, como explica [El token de GitHub](README.md#el-token-de-github).
+3. Crea el `.env` con tu token, como explica [El token de GitHub](docs/INSTALLATION.md#el-token-de-github).
 4. Abre tu herramienta en la raíz. En opencode, usa 2.4.3 o superior (`/check-status` avisa si la CLI es más antigua) y ejecuta antes `/configure-models` ([Modelos de los agentes](docs/MODELS.md)).
 5. Llama al orquestador `delivery-workflow` ([cómo llamarlo](README.md#uso)) para abrir la issue, la rama y la pull request de tu cambio.
 

@@ -57,7 +57,7 @@ Una prueba de unos veinte minutos en un repositorio desechable, para comprobar e
    git add package.json && git commit -m "chore: add package.json" && git push
    ```
 
-2. Instala el paquete y crea el `.env` con tu token (ver [El token de GitHub](../README.md#el-token-de-github)):
+2. Instala el paquete y crea el `.env` con tu token (ver [El token de GitHub](INSTALLATION.md#el-token-de-github)):
 
    ```bash
    apm install venturars/delivery-workflow#staging --target opencode

@@ -1,6 +1,6 @@
 # Revisar una pull request
 
-`/review-pr` revisa una pull request contigo cuando lo pides, tuya o de otra persona. La revisan dos agentes con modelos distintos y un tercero decide el resultado. Usa el token del [fichero `.env`](../README.md#el-fichero-env), en GitHub y en [GitLab](GITLAB.md). En GitLab, la pull request es el merge request. Los pasos que sigue el agente están en la skill [`review-pr`](../.apm/skills/review-pr/SKILL.md).
+`/review-pr` revisa una pull request contigo cuando lo pides, tuya o de otra persona. La revisan dos agentes con modelos distintos y un tercero decide el resultado. Usa el token del [fichero `.env`](INSTALLATION.md#el-fichero-env), en GitHub y en [GitLab](GITLAB.md). En GitLab, la pull request es el merge request. Los pasos que sigue el agente están en la skill [`review-pr`](../.apm/skills/review-pr/SKILL.md).
 
 ## Antes de la primera revisión
 
@@ -76,7 +76,7 @@ Si un agente falla, o su fichero de reporte falta o está vacío y no devolvió 
 ## Final
 
 - **Team mode:** si la pull request es de otra persona, ofrece publicar los puntos que elijas, cada uno en su línea. Pide cambios solo si tú lo pides. Después te recomienda avisar a mano a la otra parte.
-- **Simple mode:** si es la pull request de la tarea abierta, los cambios que aceptes siguen «La PR pide cambios» del [flujo](../README.md#uso). Los de otra pull request solo se listan.
+- **Simple mode:** si es la pull request de la tarea abierta, los cambios que aceptes siguen «La PR pide cambios» del [flujo](../README.md#uso) y [SIMPLE-MODE.md](SIMPLE-MODE.md). Los de otra pull request solo se listan.
 
 ## Límites
 
