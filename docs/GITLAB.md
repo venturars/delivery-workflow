@@ -1,6 +1,6 @@
 # GitLab
 
-Lo que cambia al usar el flujo con GitLab. La instalación del paquete es la del [README](../README.md#instalación). En GitLab, la pull request es el merge request.
+Lo que cambia al usar el flujo con GitLab. La instalación del paquete es la de [INSTALLATION.md](INSTALLATION.md). En GitLab, la pull request es el merge request.
 
 ## Requisitos
 
@@ -9,7 +9,7 @@ Necesitas `curl`. No hace falta `gh`: sáltate los pasos del README que lo insta
 ## Token y forge
 
 1. Crea un token propio con el permiso `api`.
-2. Añade esta línea al [fichero `.env`](../README.md#el-fichero-env):
+2. Añade esta línea al [fichero `.env`](INSTALLATION.md#el-fichero-env):
 
    ```
    FORGE_TOKEN=tu_token
