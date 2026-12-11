@@ -2,8 +2,6 @@
 
 Paquete [APM](https://github.com/microsoft/apm) para agentes de IA. Lleva una tarea desde la idea hasta la revisión en el forge del proyecto, sin salir del chat.
 
-Repositorio: [github.com/venturars/delivery-workflow](https://github.com/venturars/delivery-workflow). Los cambios al paquete entran por fork; ver [Contribuir desde un fork](CONTRIBUTING.md#contribuir-desde-un-fork).
-
 ## Qué hace
 
 - Entrevista la idea, la deja como issue con rama y pull request, y escribe spec, plan y tasks en la issue.
@@ -69,7 +67,7 @@ En opencode 2.x, reinicia tras `/setup-docs-rag` o `/setup-context7`.
 
 | Documento | Para qué |
 | --- | --- |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Flujo de cambios, fork y trabajo en este repositorio |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Cómo proponer cambios y trabajar en este repositorio |
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | Herramientas, paquete, `.env` y token |
 | [docs/SIMPLE-MODE.md](docs/SIMPLE-MODE.md) | Trabajo en solitario en `staging` |
 | [GLOSSARY.md](GLOSSARY.md) | Términos del flujo |
