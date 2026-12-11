@@ -27,10 +27,13 @@ Una persona sola trabaja en `staging`, una tarea cada vez, y lleva cada una a la
 Si `check-status` dice `CHANGES_REQUESTED` y nombra la issue, reutiliza esa issue sin reescribir su cuerpo:
 
 1. `issue-spec reviews N --summary` deja la cuenta de cambios pedidos, quién los pide, las cuentas omitidas y el aviso de texto oculto, sin el texto de la revisión: tú no lo lees, solo `concept-developer`. Si nombra cuentas omitidas, enseña sus logins a la persona y pregunta cuáles aprueba tras leer sus comentarios en la PR; con las aprobadas, repite con `--accept login1,login2`. Si avisa de texto oculto, díselo. Si no queda ningún cambio pedido, para y dilo. Los logins de `Piden cambios:` son a quienes pides la revisión en el paso 5.
-2. Lanza `concept-developer` (ronda 0, encargo de revisión y de cambios pedidos, con los logins aprobados si los hay): rellena las plantillas de spec, plan y tasks solo con lo pedido y las publica con `issue-spec revision N`. Guarda la huella que devuelve.
-3. Ejecuta el ciclo con `--revision` y esa huella en cada encargo.
+2. **Spec de la revisión.** Es corta si los cambios caben en el «Ciclo lite»: como mucho tres ficheros y ninguna de las condiciones que llevan al ciclo completo.
+   - **Solo en el mensaje:** En simple mode, si el mensaje de la persona describe los cambios y `issue-spec reviews N --simple --summary` no cuenta ninguno en la pull request, escribe tú la spec corta con `assets/spec-lite.md` de `issue-spec` y las palabras de la persona, y publícala con `issue-spec revision N`. Los ficheros son los que nombra el mensaje o los de la pull request que localizas con `grep -n`. Si no está claro cuáles son, o son más de tres, lanza `concept-developer` como en el caso siguiente.
+   - **En la pull request:** Lanza `concept-developer` (ronda 0, encargo de revisión y de cambios pedidos, con los logins aprobados si los hay): rellena las plantillas de spec, plan y tasks solo con lo pedido y las publica con `issue-spec revision N`. El encargo le pide `assets/spec-lite.md` si los cambios caben en el «Ciclo lite»; entonces su resumen dice «spec corta».
+   - **Huella:** guarda la que devuelve `issue-spec revision N`.
+3. Con spec corta, sigue los pasos 2 a 4 de «Ciclo lite» con `--revision` y esa huella en cada encargo; si falla o crece, `concept-developer` publica la spec completa con `issue-spec revision N`. Con spec completa, ejecuta el ciclo completo con `--revision` y esa huella en cada encargo.
 4. Lanza `commit-changes` con los ficheros del ciclo y el tipo de la issue (`Refs #N` en el pie), seguido de `launch-push`. Marca con `issue-spec tick N TASK-NN --expect-top HUELLA --revision` la primera task de la fase Pull request.
-5. Pide la revisión como en «Que la revisen» a los logins que pidieron cambios y marca con `--revision` la segunda task de la fase Pull request.
+5. Pide la revisión como en «Que la revisen» a los logins que pidieron cambios y marca con `--revision` la segunda task de la fase Pull request. La spec corta no tiene esa task: pide la revisión sin marcar ninguna.
 
 ## Ciclo lite
 
@@ -38,7 +41,8 @@ Para una tarea de cualquier tipo cuyo cambio toca como mucho tres ficheros nombr
 
 - trata datos personales y `docs/CONSTITUTION.md` tiene la sección `## Datos personales`;
 - añade una dependencia;
-- cambia una decisión de `docs/ARCHITECTURE.md`.
+- cambia una decisión de `docs/ARCHITECTURE.md`;
+- cambia el contrato (parámetros, firma, retorno o errores) o el comportamiento observable de algo que se usa fuera de su módulo: un método de dominio, una ruta HTTP, un comando o un evento.
 
 1. **Spec corta:** Escríbela tú, sin `concept-developer`, con `assets/spec-lite.md` de `issue-spec`: de uno a tres requisitos, cada uno con su escenario, y tres tasks (el cambio, su comprobación y el commit). Guárdala con `issue-spec write` (`--spec`, `--plan` y `--tasks`). La task del cambio es de `code-developer` si toca código o configuración, y de `concept-developer` si solo toca documentación. La de comprobación es de `code-tester`, salvo si el cambio solo toca ficheros `.md` y `git grep -l` con el nombre de cada uno no encuentra nada en los tests del proyecto: entonces es de `concept-tester`, porque la suite no puede cambiar.
 2. **Una ronda:** Lanza el agente de la task del cambio y un agente nuevo para la de comprobación. Si pasa, cierra la ronda con `issue-spec close-round N FICHERO TASK-01 TASK-02 --expect-top HUELLA` (comentario `<!-- Ronda 1 -->` con su línea `Tasks:`).

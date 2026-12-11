@@ -23,10 +23,12 @@ test("ciclo_lite_admite_cualquier_tipo_hasta_tres_ficheros", () => {
   assert.match(lite, /como mucho tres ficheros nombrados en la issue/);
   assert.match(lite, /tests que escribe `code-tester` no cuentan/);
   assert.doesNotMatch(lite, /dos ficheros/, "el límite ya no es de dos ficheros");
-  // Las tres condiciones que llevan al ciclo completo.
+  // Las cuatro condiciones que llevan al ciclo completo.
   assert.match(lite, /`## Datos personales`/);
   assert.match(lite, /añade una dependencia/);
   assert.match(lite, /decisión de `docs\/ARCHITECTURE\.md`/);
+  assert.match(lite, /comportamiento observable/);
+  assert.match(lite, /fuera de su módulo/);
   assert.match(lite, /de uno a tres requisitos/);
   assert.match(lite, /más de tres ficheros, pasa al ciclo completo/);
 });
