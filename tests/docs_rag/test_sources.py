@@ -141,6 +141,18 @@ def test_pypi_prefers_read_the_docs_and_falls_back_to_the_readme():
     assert doc.files == {"README.md": "# Tiny\n"}
 
 
+def test_project_docs_reads_the_files_from_disk_without_network(tmp_path):
+    (tmp_path / "README.md").write_text("# Mi proyecto\n", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guia.rst").write_text("Guia\n=====\n", encoding="utf-8")
+    http = FakeHttp({})
+    doc = fetch_docs("mi-proyecto", "project", "abc123", http=http, root=tmp_path, files=["README.md", "docs/guia.rst", "docs/falta.md"])
+    assert doc.files == {"README.md": "# Mi proyecto\n", "docs/guia.rst": "Guia\n=====\n"}
+    assert doc.reason is None and doc.origin == str(tmp_path)
+    assert http.requested_keys == [], "el paquete del proyecto no pasa por la red"
+    assert any("docs/falta.md" in w for w in doc.warnings), "un fichero que falta se salta con un aviso"
+
+
 def test_fetch_docs_never_raises_and_gives_the_reason():
     assert "no se publica" in fetch_docs("rust", "runtime", "1.80", http=FakeHttp({})).reason
     assert fetch_docs("nada", "npm", "1.0.0", http=FakeHttp({})).reason.startswith("npm no tiene nada 1.0.0")

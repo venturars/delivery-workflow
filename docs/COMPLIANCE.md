@@ -25,11 +25,11 @@ Después te entrevista en tandas, con una respuesta recomendada por pregunta, y 
 
 ## Registro local de trazas
 
-La skill detecta el monitoreo local de trazas con la señal `traceMonitoring`, sin activarlo ni configurarlo. La señal distingue entre proyecto que lo declara (`declared`) y proyecto que lo tiene activo (`active`), y devuelve una fuente citable (`source`), todas las fuentes (`sources`) y la retención documentada (`retentionDays`). Las fuentes son `.env`, `.langfuse/docker-compose.yml`, `.claude/settings.json`, `.cursor/hooks.json`, `.codex/hooks.json`, `.opencode/plugins/delivery-workflow-langfuse`, `.env.example` y `docs/LANGFUSE.md`. La detección no devuelve secretos.
+La skill detecta el monitoreo local de trazas con la señal `traceMonitoring`, sin activarlo ni configurarlo. La señal detecta Phoenix y distingue entre proyecto que lo declara (`declared`) y proyecto que lo tiene activo (`active`), y devuelve una fuente citable (`source`), todas las fuentes (`sources`) y la retención documentada (`retentionDays`). Las fuentes son `.env`, `.phoenix/data`, `.claude/settings.json`, `.cursor/hooks.json`, `.codex/hooks.json`, `.opencode/plugins/delivery-workflow-phoenix`, `.env.example` (solo si tiene la línea de `PHOENIX_COLLECTOR_ENDPOINT`, comentada o no) y `docs/PHOENIX.md`. La detección no devuelve secretos.
 
-Con señales, la DPIA incluye la sección «Registro local de trazas» con qué trazas se guardan, dónde, la retención y el ámbito y acceso, y la ficha `system-card.md` incluye la descripción en su sección «Evaluación». Cada texto cita su fuente en una línea `Fuente:`. Sin señales, la sección queda como hueco. El host local, la retención, el borrado y los límites por herramienta están en [docs/LANGFUSE.md](LANGFUSE.md#retención-y-compliance), que es la fuente citable de esos textos.
+Con señales, la DPIA incluye la sección «Registro local de trazas» con qué trazas se guardan, dónde, la retención y el ámbito y acceso, y la ficha `system-card.md` incluye la descripción en su sección «Evaluación». Cada texto cita su fuente en una línea `Fuente:`. Sin señales, la sección queda como hueco. El host local, la retención, el borrado y los límites por herramienta están en [docs/PHOENIX.md](PHOENIX.md#retención-y-compliance), que es la fuente citable de esos textos.
 
-La descripción del registro es un dato a revisar por la persona responsable del proyecto, no una afirmación de conformidad legal.
+Los textos citan los límites conocidos de Phoenix: no tiene autenticación y se accede solo desde `127.0.0.1`, su licencia es Elastic 2.0 y la primera ejecución descarga el paquete de PyPI. La descripción del registro es un dato a revisar por la persona responsable del proyecto, no una afirmación de conformidad legal.
 
 ## Reglas de cada documento
 

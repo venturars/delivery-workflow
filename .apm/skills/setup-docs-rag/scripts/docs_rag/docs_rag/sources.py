@@ -3,6 +3,8 @@
 Orden por paquete: (1) generarla desde el paquete publicado (Go, Rust); (2) la documentación del
 repositorio de la librería en esa versión; (3) el README de esa versión. Si no hay nada, el paquete
 queda sin_doc con el motivo. Toda la red pasa por `http(url, cabeceras) -> bytes`, que se inyecta.
+El ecosistema `project` es la excepción: no usa red, `project_docs` lee los ficheros del propio
+proyecto del disco local.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from .cleanup import is_reference
 
@@ -764,12 +766,35 @@ def crate_rust(http, name: str, version: str) -> Documentation:
     return Documentation(files={"README.html": html}, hint="markdown", origin=url_readme, warnings=[f"{name}: docs.rs no publica el JSON de {version}; se usa el README de crates.io."])
 
 
+# --- El propio proyecto: ficheros de documentación del disco local ---
+
+
+def project_docs(root, files: list[str]) -> Documentation:
+    """Documentación del propio proyecto: `files` son rutas relativas a `root` y se leen del disco, sin red.
+
+    Un fichero que no se pueda leer (borrado desde el detect, permisos) se salta con un aviso.
+    """
+    docs: dict[str, str] = {}
+    warnings: list[str] = []
+    for file_path in files:
+        try:
+            docs[file_path] = (Path(root) / file_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            warnings.append(f"{file_path}: no se puede leer del disco; se queda sin indexar.")
+    return Documentation(files=docs, origin=str(root), warnings=warnings)
+
+
 # --- Entrada única ---
 
 
-def fetch_docs(package: str, ecosystem: str, version: str, *, http=http_real, token: str | None = None) -> Documentation:
-    """Documentación de un paquete en una versión. Nunca lanza: si falla, devuelve motivo (sin_doc)."""
+def fetch_docs(package: str, ecosystem: str, version: str, *, http=http_real, token: str | None = None, root=None, files: list[str] | None = None) -> Documentation:
+    """Documentación de un paquete en una versión. Nunca lanza: si falla, devuelve motivo (sin_doc).
+
+    Solo el ecosistema `project` usa `root` y `files`; el resto va a la red por `http`.
+    """
     try:
+        if ecosystem == "project":
+            return project_docs(root, files or [])
         if ecosystem == "runtime":
             if package == "python":
                 return runtime_python(http, version)

@@ -19,7 +19,7 @@ La carpeta de esta skill es la que contiene este `SKILL.md`. Rutas por herramien
      - `datasetFiles`: los ficheros que encajan con los patrones de datos de entrenamiento.
      - `personalData`: si `docs/CONSTITUTION.md` tiene `## Datos personales` y el valor de sus cuatro campos (rol en el tratamiento, interesados, categorías especiales, estado de la DPIA). Un campo vacío vale `null`.
      - `docs`: el estado de cada documento: `ausente`, `generado` o `editado`.
-     - `traceMonitoring`: si el proyecto declara o activa el registro local de trazas (p. ej. Langfuse con `setup-langfuse`), con `declared`, `active`, `source`, `sources` y `retentionDays` (30). Solo lee señales: no activa ni configura el monitoreo y no devuelve secretos. Sin señales, `source` es `null`.
+     - `traceMonitoring`: si el proyecto declara o activa el registro local de trazas (Phoenix local con `setup-phoenix`), con `declared`, `active`, `source`, `sources` y `retentionDays` (30). Solo lee señales: no activa ni configura el monitoreo y no devuelve secretos. Sin señales, `source` es `null`.
      - `suggested`: los documentos que propone generar.
    - `write`: escribe un documento en `docs/` con una marca de hash en su primera línea. Devuelve JSON con `result`: `creado`, `igual`, `actualizado` o `conservado` (existe y la persona lo editó: no se escribe nada).
 2. **`--doc NOMBRE`** _(con `write`)_: `ai-act`, `dpia`, `model-card`, `data-card`, `system-card` o `security`.
@@ -40,7 +40,7 @@ Están en `<carpeta de esta skill>/assets/`:
 - **Fuente de cada afirmación**: Cada afirmación lleva su fuente en una línea `Fuente:`: la ruta del fichero del proyecto, la sección de `docs/CONSTITUTION.md` o «entrevista (AAAA-MM-DD)» con la fecha de hoy.
 - **Huecos**: Lo que no deduces del proyecto ni te responde la persona queda como `> **Hueco:** <qué falta>`. Un hueco no te para: sigue y cuéntalo en la tabla final.
 - **Nunca afirmes que el proyecto cumple la norma**: ni en los documentos ni en tus respuestas. La clasificación es una propuesta que la persona confirma.
-- **Registro local de trazas**: solo refleja lo que `traceMonitoring` de `detect` declara o activa (p. ej. Langfuse local con `setup-langfuse`). Cita su `source` o alguna de sus `sources` en la línea `Fuente:`, sin copiar secretos, y menciona la retención de 30 días. Esta skill no activa ni configura Langfuse: si no hay señales, deja el hueco. Describe el registro como dato a revisar, nunca como prueba de conformidad.
+- **Registro local de trazas**: solo refleja lo que `traceMonitoring` de `detect` declara o activa (Phoenix local con `setup-phoenix`). Cita su `source` o alguna de sus `sources` en la línea `Fuente:`, sin copiar secretos, menciona la retención de 30 días y cita los límites conocidos de Phoenix (sin autenticación, acceso solo desde `127.0.0.1`; licencia Elastic 2.0; descarga de PyPI en la primera ejecución). Esta skill no activa ni configura Phoenix: si no hay señales, deja el hueco. Describe el registro como dato a revisar, nunca como prueba de conformidad.
 - **Flujo**:
   1. Lanza `detect`. Si falla, comunica el error.
   2. Muestra una tabla con las señales de IA y su fuente, el estado de cada documento y los documentos propuestos. Si `traceMonitoring.declared` o `traceMonitoring.active`, añade una fila con su `source` y la retención; si no, dilo como hueco. Si `aiSignals` está vacío, avisa de que el AI Act puede no aplicar al proyecto.

@@ -8,8 +8,23 @@ package=$(cd "$(dirname "$0")/.." && pwd)
 agent_count=$(ls "${package}"/.apm/agents/*.agent.md | wc -l | tr -d ' ')
 skills="${package}/.apm/skills"
 work=$(mktemp -d "${TMPDIR:-/tmp}/scripts-test.XXXXXX") || exit 1
-trap 'rm -rf "$work"' EXIT
+# TMPDIR puede terminar en '/': mktemp deja la barra duplicada en la ruta y el
+# guardia de abajo no reconocería el directorio. Normaliza sin resolver symlinks.
+work=$(cd "${work:?}" && pwd) || exit 1
+trap 'rm -rf "${work:?}"' EXIT
 failures=0
+
+# Un fallo de preparación no puede tocar el repositorio desde el que se lanza el test:
+# antes de borrar o de escribir un .env, el directorio actual tiene que estar bajo $work.
+guard() {
+  case "${PWD}/" in
+    "${work:?}/"*) ;;
+    *)
+      echo "ERROR: ${PWD} no está bajo ${work}: no se borra ni se escribe nada." >&2
+      exit 1
+      ;;
+  esac
+}
 
 check() {
   local name=$1
@@ -49,12 +64,13 @@ unset GIT_WORKFLOW_BASE
 
 git init -q --bare -b main "${work}/origin.git"
 git clone -q "${work}/origin.git" "${work}/repo" 2>/dev/null
-cd "${work}/repo"
+cd "${work}/repo" || exit 1
 git config user.email test@example.com
 git config user.name Test
 echo .env >.gitignore
 git add .gitignore
 git commit -q -m init
+guard
 echo "FORGE_TOKEN=token-del-env" >.env
 git push -q origin HEAD:main HEAD:staging
 git fetch -q origin
@@ -63,37 +79,48 @@ git fetch -q origin
 ghsh="${skills}/manage-issue/scripts/gh.sh"
 check "gh.sh lanza gh" env GH_TOKEN=token-de-la-sesion GITHUB_TOKEN=token-de-la-sesion bash "$ghsh" repo view
 check "gh.sh pasa el token del .env" test "$(cat "$FAKE_GH_TOKEN")" = token-del-env
+guard
 printf '# comentario\nexport FORGE_TOKEN = "token con comillas"\r\n' >.env
 check "gh.sh rechaza un token con espacios" bash -c "! bash '$ghsh' repo view 2>/dev/null"
+guard
 printf '# comentario\nexport FORGE_TOKEN="token-entre-comillas"\r\n' >.env
 bash "$ghsh" repo view >/dev/null 2>&1
 check "gh.sh quita export, comillas y retorno de carro" test "$(cat "$FAKE_GH_TOKEN")" = token-entre-comillas
+guard
 mv .env env.bak
 : >"$FAKE_GH_LOG"
 check "sin .env, gh.sh falla" bash -c "! bash '$ghsh' repo view 2>/dev/null"
 check "sin .env, no se llama a gh" test ! -s "$FAKE_GH_LOG"
 check "sin .env, ensure-label sale con 3" bash -c "bash '${skills}/manage-issue/scripts/ensure-label.sh' feat 2>/dev/null; test \$? -eq 3"
+guard
 mv env.bak .env
 git rm -q --cached .gitignore && mv .gitignore gitignore.bak
 check "con el .env fuera de .gitignore, gh.sh falla" bash -c "! bash '$ghsh' repo view 2>/dev/null"
 mv gitignore.bak .gitignore && git add .gitignore
+guard
 printf 'FORGE_TOKEN=token-con-comentario  # mi token\n' >.env
 bash "$ghsh" repo view >/dev/null 2>&1
 check "gh.sh quita un comentario detrás del token" test "$(cat "$FAKE_GH_TOKEN")" = token-con-comentario
+guard
 printf 'FORGE_TOKEN="token-entre-comillas" # mi token\n' >.env
 bash "$ghsh" repo view >/dev/null 2>&1
 check "gh.sh quita un comentario detrás de las comillas" test "$(cat "$FAKE_GH_TOKEN")" = token-entre-comillas
+guard
 echo "FORGE_TOKEN=token-del-env" >.env
+guard
 printf 'GITHUB_TOKEN=token-antiguo\n' >.env
 bash "$ghsh" repo view >/dev/null 2>&1
 check "gh.sh sigue leyendo GITHUB_TOKEN si no hay FORGE_TOKEN" test "$(cat "$FAKE_GH_TOKEN")" = token-antiguo
 check "check-status dice qué variable dio el token" bash -c "\"${skills}/check-status/scripts/check-status.sh\" | grep -q '^Token de GitHub: GITHUB_TOKEN en .env'"
+guard
 printf 'GITHUB_TOKEN=token-antiguo\nFORGE_TOKEN=token-nuevo\n' >.env
 bash "$ghsh" repo view >/dev/null 2>&1
 check "con las dos, gh.sh usa FORGE_TOKEN" test "$(cat "$FAKE_GH_TOKEN")" = token-nuevo
+guard
 printf 'FORGE_TOKEN=\nGITHUB_TOKEN=token-antiguo\n' >.env
 bash "$ghsh" repo view >/dev/null 2>&1
 check "un FORGE_TOKEN vacío cae en GITHUB_TOKEN" test "$(cat "$FAKE_GH_TOKEN")" = token-antiguo
+guard
 echo "FORGE_TOKEN=token-del-env" >.env
 check "gh.sh deja el token para GitHub Enterprise" test "$(bash -c "source '$ghsh'; load_github_token; echo \$GH_ENTERPRISE_TOKEN")" = token-del-env
 git worktree add -q "${work}/worktree" -b worktree-test 2>/dev/null
@@ -146,7 +173,33 @@ git -C "$commit_repo" commit -q --allow-empty -m "chore: start"
 echo uno >"$commit_repo/uno.txt"
 check "commit-changes no crea un commit con un mensaje mal formado" bash -c "cd '$commit_repo' && ! bash '${skills}/commit-changes/scripts/commit-changes.sh' 'Update files.' uno.txt >/dev/null 2>&1 && [[ \$(git rev-list --count HEAD) == 1 ]] && git diff --cached --quiet"
 check "commit-changes crea el commit con un mensaje válido" bash -c "cd '$commit_repo' && bash '${skills}/commit-changes/scripts/commit-changes.sh' 'ci: add the file' uno.txt >/dev/null && [[ \$(git log -1 --format=%s) == 'ci: add the file' ]]"
+guard
 rm -rf "$commit_repo"
+
+# commit-changes: un fichero renombrado con git mv se commitea con sus dos paths.
+rename_repo=$(mktemp -d)
+setup_rename_repo() {
+  rm -rf "$rename_repo"
+  git init -q "$rename_repo"
+  git -C "$rename_repo" config user.name Test
+  git -C "$rename_repo" config user.email test@example.com
+  git -C "$rename_repo" config commit.gpgsign false
+  git -C "$rename_repo" config core.hooksPath /dev/null
+  echo uno >"$rename_repo/a.txt"
+  git -C "$rename_repo" add a.txt
+  git -C "$rename_repo" commit -q --allow-empty -m "chore: start"
+  git -C "$rename_repo" mv a.txt b.txt
+  echo dos >"$rename_repo/b.txt"
+}
+setup_rename_repo
+check "commit-changes commitea el rename nombrando solo el path nuevo" bash -c "cd '$rename_repo' && bash '${skills}/commit-changes/scripts/commit-changes.sh' 'feat: rename the file' b.txt >/dev/null && ! git ls-tree --name-only HEAD | grep -qx a.txt && test \"\$(git show HEAD:b.txt)\" = dos && test -z \"\$(git status --porcelain)\""
+setup_rename_repo
+check "commit-changes termina en 0 nombrando los dos paths del rename" bash -c "cd '$rename_repo' && bash '${skills}/commit-changes/scripts/commit-changes.sh' 'feat: rename the file' b.txt a.txt >/dev/null && ! git ls-tree --name-only HEAD | grep -qx a.txt && test \"\$(git show HEAD:b.txt)\" = dos && test -z \"\$(git status --porcelain)\""
+setup_rename_repo
+echo ajeno >"$rename_repo/otro.txt"
+git -C "$rename_repo" add otro.txt
+check "commit-changes no arrastra lo ya preparado en un rename" bash -c "cd '$rename_repo' && bash '${skills}/commit-changes/scripts/commit-changes.sh' 'feat: rename the file' b.txt >/dev/null && ! git show --name-only --format= HEAD | grep -qx otro.txt && test \"\$(git status --porcelain | grep -c '^A  otro.txt')\" -eq 1"
+rm -rf "$rename_repo"
 
 # check-title: inglés con verbo delante, sin tipo, sin número y con menos de 72 caracteres.
 title="${skills}/manage-issue/scripts/check-title.sh"
@@ -237,6 +290,51 @@ check "check-status lee el token del .env" grep -q "^Token de GitHub: FORGE_TOKE
 check "check-status dice la cuenta del token" grep -q "^GitHub CLI: cuenta ada" <<<"$status"
 check "check-status informa de Node" grep -q "^Node:" <<<"$status"
 check "check-status informa de la pull request" grep -q "^Pull request: #9 CHANGES_REQUESTED issue #1" <<<"$status"
+
+# check-status: constitución y documentación de dependencias.
+const_line() { "${skills}/check-status/scripts/check-status.sh" --gates | grep "^Constitución:"; }
+docs_line() { "${skills}/check-status/scripts/check-status.sh" --gates | grep "^Documentación:"; }
+check "check-status dice constitución ausente sin ficheros" test "$(const_line)" = "Constitución: ausente (falta docs/CONSTITUTION.md; falta AGENTS.md)."
+check "check-status dice documentación al día sin dependencias" test "$(docs_line)" = "Documentación: al día."
+guard
+mkdir -p docs
+printf '# Constitución\n' > docs/CONSTITUTION.md
+printf '<!-- delivery-workflow:context7 -->\n## Context7\n\n- react\n\n<!-- /delivery-workflow:context7 -->\n' > AGENTS.md
+check "check-status con AGENTS solo de bloque Context7 dice constitución ausente" test "$(const_line)" = "Constitución: ausente (AGENTS.md solo tiene el bloque de Context7)."
+printf '# Reglas del proyecto\n\nTexto.\n' > AGENTS.md
+check "check-status dice constitución hecha con docs/CONSTITUTION.md y AGENTS.md" test "$(const_line)" = "Constitución: hecha"
+check "check-status no necesita CLAUDE.md para la constitución" test ! -e CLAUDE.md
+printf '# Reglas del proyecto\n\nTexto.\n\n<!-- delivery-workflow:context7 -->\n## Context7\n\n- react\n\n<!-- /delivery-workflow:context7 -->\n' > AGENTS.md
+printf '{"dependencies":{"react":"^19.0.0","vite":"^5.0.0"}}' > package.json
+check "check-status documentación desfasada nombra las faltantes de Context7" test "$(GIT_WORKFLOW_TOOL=opencode docs_line)" = "Documentación: desfasada. Context7: faltan vite."
+printf '{"dependencies":{"react":"^19.0.0"}}' > package.json
+check "check-status documentación al día con las dependencias en Context7" test "$(GIT_WORKFLOW_TOOL=opencode docs_line)" = "Documentación: al día."
+# El bloque en CLAUDE.md también cuenta; CLAUDE.md no satisface la constitución.
+printf '# Reglas del proyecto\n\nTexto.\n' > AGENTS.md
+printf '<!-- delivery-workflow:context7 -->\n## Context7\n\n- react\n\n<!-- /delivery-workflow:context7 -->\n' > CLAUDE.md
+check "check-status lee el bloque Context7 de CLAUDE.md" test "$(GIT_WORKFLOW_TOOL=opencode docs_line)" = "Documentación: al día."
+printf '<!-- delivery-workflow:context7 -->\n## Context7\n\n- react\n\n<!-- /delivery-workflow:context7 -->\n' > AGENTS.md
+check "check-status no usa CLAUDE.md para la constitución" test "$(const_line)" = "Constitución: ausente (AGENTS.md solo tiene el bloque de Context7)."
+printf '# Reglas del proyecto\n\nTexto.\n\n<!-- delivery-workflow:context7 -->\n## Context7\n\n- react\n- vite\n\n<!-- /delivery-workflow:context7 -->\n' > AGENTS.md
+# Sin docs-rag registrado, el inventario RAG no se mira.
+printf '{"dependencies":{"react":"^19.0.0","vite":"^5.0.0"}}' > package.json
+mkdir -p .docs-rag
+printf '{"packages":{"npm:react":{"package":"react","version":"1.0.0","status":"indexed"}}}' > .docs-rag/inventory.json
+check "check-status ignora el inventario RAG si docs-rag no está registrado" test "$(GIT_WORKFLOW_TOOL=opencode docs_line)" = "Documentación: al día."
+# Registrado en la herramienta activa: separa faltantes y desfasadas por fuente.
+printf '{"mcp":{"docs-rag":{"type":"local","command":["uv"]}}}' > opencode.json
+check "check-status con docs-rag registrado separa Context7 y RAG" test "$(GIT_WORKFLOW_TOOL=opencode docs_line)" = "Documentación: desfasada. RAG: faltan vite; desfasadas react (proyecto 19.0.0, inventario 1.0.0)."
+check "check-status no cuenta docs-rag de otra herramienta" test "$(GIT_WORKFLOW_TOOL=claude docs_line)" = "Documentación: al día."
+printf '{"packages":{"npm:react":{"package":"react","version":"19.0.0","status":"indexed"},"npm:vite":{"package":"vite","version":"5.0.0","status":"indexed"}}}' > .docs-rag/inventory.json
+check "check-status documentación al día con RAG registrado al día" test "$(GIT_WORKFLOW_TOOL=opencode docs_line)" = "Documentación: al día."
+printf '{"dependencies":{"react":"^19.0.0","vite":"^5.0.0","vue":"^3.0.0"}}' > package.json
+check "check-status con faltantes en Context7 y RAG" test "$(GIT_WORKFLOW_TOOL=opencode docs_line)" = "Documentación: desfasada. Context7: faltan vue. RAG: faltan vue."
+# Sin bloque Context7, las dependencias directas faltan en Context7.
+rm CLAUDE.md
+printf '# Reglas del proyecto\n\nTexto.\n' > AGENTS.md
+check "check-status sin bloque Context7 dice que faltan todas" test "$(GIT_WORKFLOW_TOOL=opencode docs_line)" = "Documentación: desfasada. Context7: faltan react, vite, vue. RAG: faltan vue."
+guard
+rm -rf docs AGENTS.md CLAUDE.md package.json opencode.json .docs-rag
 
 # check-status: distingue la red bloqueada del token rechazado.
 for rejected in 'gh: Bad credentials (HTTP 401)' 'HTTP 401: Bad credentials (https://api.github.com/user)'; do
@@ -375,13 +473,16 @@ context7_status() {
   HOME="$context7_home" XDG_CONFIG_HOME="${1-}" GIT_WORKFLOW_TOOL="${2:-claude}" "${skills}/check-status/scripts/check-status.sh"
 }
 cp .env "${work}/env-context7.bak"
+guard
 printf 'FORGE_TOKEN=token-del-env\nCONTEXT7_API_KEY=sekreto-context7\n' >.env
 status=$(context7_status)
 check "check-status dice que CONTEXT7_API_KEY está en el .env" grep -qx "Context7: CONTEXT7_API_KEY está en el .env. Cárgalo antes de abrir el editor para que el servidor local la use." <<<"$status"
 check "check-status no muestra el valor de CONTEXT7_API_KEY" bash -c '! grep -q sekreto-context7 <<<"$1"' _ "$status"
+guard
 printf 'FORGE_TOKEN=token-del-env\nCONTEXT7_API_KEY=\n' >.env
 status=$(context7_status)
 check "check-status no anuncia una CONTEXT7_API_KEY vacía" bash -c '! grep -q "^Context7:" <<<"$1"' _ "$status"
+guard
 printf 'FORGE_TOKEN=token-del-env\n' >.env
 status=$(context7_status)
 check "check-status no anuncia CONTEXT7_API_KEY si no está" bash -c '! grep -q "^Context7:" <<<"$1"' _ "$status"
@@ -395,17 +496,21 @@ status=$(context7_status "" claude)
 check "check-status no avisa si el remoto está en otra herramienta" bash -c '! grep -q "^Context7 remoto:" <<<"$1"' _ "$status"
 status=$(GIT_WORKFLOW_TOOL=no-existe HOME="$context7_home" "${skills}/check-status/scripts/check-status.sh")
 check "check-status no avisa del remoto sin herramienta activa" bash -c '! grep -q "^Context7 remoto:" <<<"$1"' _ "$status"
+guard
 rm -f "${context7_home}/.cursor/mcp.json"
 status=$(context7_status "" cursor)
 check "check-status no avisa si no hay Context7 remoto" bash -c '! grep -q "^Context7 remoto:" <<<"$1"' _ "$status"
+guard
 mv "${work}/env-context7.bak" .env
+guard
 rm -rf "$context7_home"
 
 # Simple mode: un clon aparte, para no mover la rama del repositorio de las demás pruebas.
 git clone -q "${work}/origin.git" "${work}/solo-repo" 2>/dev/null
-cd "${work}/solo-repo"
+cd "${work}/solo-repo" || exit 1
 git config user.email test@example.com
 git config user.name Test
+guard
 echo "FORGE_TOKEN=token-del-env" >.env
 check_status="${skills}/check-status/scripts/check-status.sh"
 config=.delivery-workflow.yml
@@ -416,6 +521,7 @@ git -C "${work}/solo-admin" switch -q staging
 set_config() {
   (
     cd "${work}/solo-admin" || exit 1
+    guard
     rm -rf "$config"
     case "$1" in
       --sin) ;;
@@ -543,7 +649,7 @@ check "la PR sin draft no lleva --draft" bash -c "! grep -q -- '--draft' '$FAKE_
 setup="${skills}/setup-simple-mode/scripts/setup-simple-mode.sh"
 git init -q --bare -b main "${work}/setup-origin.git"
 git clone -q "${work}/setup-origin.git" "${work}/setup-repo" 2>/dev/null
-cd "${work}/setup-repo"
+cd "${work}/setup-repo" || exit 1
 git config user.email test@example.com
 git config user.name Test
 echo .env >.gitignore
@@ -551,6 +657,7 @@ git add .gitignore
 git commit -q -m init
 git push -q origin main
 git remote set-head origin main
+guard
 echo "FORGE_TOKEN=token-del-env" >.env
 check "setup-simple-mode detect dice que falta staging" bash -c "'$setup' detect | grep -qx 'Staging en origin: no'"
 check "setup-simple-mode rechaza una orden desconocida" bash -c "! '$setup' otra 2>/dev/null"
@@ -576,11 +683,13 @@ check "setup-simple-mode reset sin fichero no hace nada" bash -c "'$setup' reset
 git remote set-head origin staging
 check "setup-simple-mode rechaza staging como rama por defecto" bash -c "! '$setup' apply 2>/dev/null"
 git remote set-head origin main
-cd "${work}/repo"
+cd "${work}/repo" || exit 1
+guard
 rm -rf .cursor
 
 # Las skills lanzan sus scripts con bash o node: así una regla de permisos vale para todos.
-commands=$(grep -rhoE '`[^`]*<carpeta de esta skill>/scripts/[^`]*`' "${skills}")
+# La mención descriptiva de checks.md («El script está en …») no es un lanzamiento.
+commands=$(grep -rhE '`[^`]*<carpeta de esta skill>/scripts/[^`]*`' "${skills}" | grep -v 'está en `' | grep -oE '`[^`]*<carpeta de esta skill>/scripts/[^`]*`')
 check "las skills nombran sus scripts" test -n "$commands"
 check "las skills lanzan sus scripts con bash o node" bash -c '! grep -vE "^\`(bash|node) " <<<"$1"' _ "$commands"
 
@@ -594,7 +703,7 @@ check "no quedan skills con nombre en español" bash -c "! ls '${skills}' | grep
 # release-version: la versión de apm.yml, sin etiqueta y mayor que la última.
 release="${package}/.github/scripts/release-version.sh"
 git init -q "${work}/release"
-cd "${work}/release"
+cd "${work}/release" || exit 1
 git config user.email test@example.com
 git config user.name Test
 echo 'version: "0.1.0"' >apm.yml
@@ -747,6 +856,7 @@ check "no queda la carpeta de setup-context7" test ! -e "${skills}/setup-context
 check "no queda el prompt de setup-context7" test ! -e "${package}/opencode-commands/.apm/prompts/setup-context7.prompt.md"
 check "no queda el test de setup-context7" test ! -e "${package}/tests/setup-context7.test.mjs"
 check "ningún agente ni skill llama al script de setup-context7" bash -c "! grep -rq 'setup-context7.mjs' '${package}/.apm'"
+check "README y docs no nombran la skill setup-context7" bash -c "! grep -rq 'setup-context7' '${package}/README.md' '${package}/docs'"
 
 # delivery-workflow: consultas legales sin gastar ronda.
 dw="${work}/delivery-workflow.md"
@@ -790,11 +900,11 @@ check "delivery-workflow nombra legal-advisor en herramientas" grep -qF '**Subag
 check "delivery-workflow acepta en simple mode los cambios descritos en el chat" bash -c "grep -qF 'Puede describirlos en el mismo mensaje' '$dw' && grep -qF 'si el mensaje describe cambios, los lleva con las palabras de la persona' '$dw'"
 check "concept-developer cuenta los cambios pedidos en el chat" grep -qF 'Si el encargo trae cambios pedidos en el chat, cuentan como pedidos' "${package}/.apm/agents/concept-developer.agent.md"
 # delivery-workflow: limpieza del contexto (pasos 2.4, 2.5, 3.1 y 3.7) y listas desde el fichero de reporte (pasos 2.3 y 3.3).
-check "delivery-workflow limpia el contexto entre rondas, antes del cierre y antes del paso 3.7" bash -c '[[ $(grep -cF "resume en pocas líneas la huella, las tasks pendientes" "$1") -ge 4 ]] && [[ $(grep -cF "las observaciones anotadas, las respuestas legales y el primer \`CL-NN\` libre" "$1") -ge 4 ]] && [[ $(grep -cF "no vuelvas a usar" "$1") -ge 4 ]]' _ "$dw"
+check "delivery-workflow limpia el contexto entre rondas, antes del cierre y antes del paso 3.7" bash -c '[[ $(grep -cF "resume en pocas líneas la huella, las tasks pendientes" "$1") -ge 2 ]] && [[ $(grep -cF "las observaciones anotadas, las respuestas legales y el primer \`CL-NN\` libre" "$1") -ge 2 ]] && [[ $(grep -cF "no vuelvas a usar" "$1") -ge 3 ]] && grep -qF "resume como en el paso 2.4 añadiendo las comprobaciones fallidas" "$1" && grep -qF "resume como en el paso 2.5" "$1"' _ "$dw"
 check "delivery-workflow conserva el estado final antes del cierre" grep -qF 'el estado final (número de la última ronda y su veredicto)' "$dw"
 check "delivery-workflow descarta el reporte del concept-tester que falló antes del paso 3.7" bash -c 'grep -qF "no vuelvas a usar el reporte del \`concept-tester\` que falló" "$1" && grep -qF "su diff" "$1"' _ "$dw"
 check "delivery-workflow pide Reporte: en el encargo de los cuatro agentes del ciclo, con ruta por llamada y vuelta al chat" bash -c 'grep -qF "El encargo a \`code-developer\`, \`code-tester\`, \`concept-developer\` y \`concept-tester\` añade una línea \`Reporte: <ruta>\`" "$1" && grep -qF "uno por llamada" "$1" && grep -qF "\`<tmp>/delivery-<N>-r<ronda>-<paso>/<agente>.md\`" "$1" && grep -qF "sufijo \`-2\`" "$1" && grep -qF "devuelve el reporte completo en el chat" "$1"' _ "$dw"
-check "delivery-workflow toma las listas de lo que devuelve cada agente en los pasos 2.3 y 3.3, con el fichero solo si no caben" bash -c '[[ $(grep -cF "No leas el fichero de la línea \`Reporte:\` del encargo: solo si el agente dice que sus hallazgos no caben en lo que devolvió, toma de ese fichero los que faltan. Si ese fichero no existe o el agente devolvió el reporte completo en el chat, las toma de su respuesta" "$1") -ge 2 ]] && grep -qF "Construye el comentario \`<!-- Ronda N -->\` con las líneas que devolvió cada agente" "$1" && grep -qF "Construye el comentario \`<!-- Cierre -->\` con las líneas que devolvió cada agente" "$1"' _ "$dw"
+check "delivery-workflow toma las listas de lo que devuelve cada agente en los pasos 2.3 y 3.3, con el fichero solo si no caben" bash -c 'grep -qF "No leas el fichero de la línea \`Reporte:\`: solo lo que no quepa, como fija «Formato del encargo»" "$1" && grep -qF "si no existe o el agente devolvió el reporte completo en el chat, las toman de su respuesta" "$1" && grep -qF "con el fichero de la línea \`Reporte:\`, como en el paso 2.3" "$1" && grep -qF "Construye el comentario \`<!-- Ronda N -->\` con las líneas que devolvió cada agente" "$1" && grep -qF "Construye el comentario \`<!-- Cierre -->\` con las líneas que devolvió cada agente" "$1"' _ "$dw"
 check "delivery-workflow no cita ids de la spec de una issue" bash -c "! grep -qE '\\b(RF|RNF|CB|H)-[0-9]{2}\\b' '$dw'"
 
 # setup-discord-notifications: skill instalable y apagada por defecto.
@@ -931,7 +1041,7 @@ check "grep intensidad sin hueco ni Por decidir" bash -c 'hits=$(git -C "$1" gre
 MANAGE_PR="${skills}/manage-pr/scripts/manage-pr.sh"
 CHECK_STATUS="${skills}/check-status/scripts/check-status.sh"
 
-cd "${work}/repo"
+cd "${work}/repo" || exit 1
 
 mkdir -p "${work}/ghfake" "${work}/emptybin"
 cat >"${work}/ghfake/gh" <<'GH'
@@ -1080,7 +1190,7 @@ check "GitLab manage-pr grep -Eq #[0-9] intacto" bash -c "grep -qF \"grep -Eq '#
 reset_ghfake_state
 csrepo="${work}/cs-repo"
 mkdir -p "$csrepo"
-( cd "$csrepo" && git init -q && git config user.email t@e.com && git config user.name T \
+( cd "$csrepo" && guard && git init -q && git config user.email t@e.com && git config user.name T \
     && echo .env >.gitignore && echo 'GITHUB_TOKEN=token-del-env' >.env && git add .gitignore && git commit -q -m init ) 2>/dev/null
 
 run_cs() { local bin=$1; shift; ( cd "$csrepo" && env PATH="${bin}:${PATH}" FAKE_GH_PR_VIEW_MODE=ok "$@" "$CHECK_STATUS" 2>&1 ); }
@@ -1143,7 +1253,7 @@ check "gitlab.mjs igual por skill" bash -c '
 # Lote: worktree por issue con la rama base abierta en la copia principal.
 git init -q --bare -b staging "${work}/lote-origin.git"
 git clone -q "${work}/lote-origin.git" "${work}/lote" 2>/dev/null
-cd "${work}/lote"
+cd "${work}/lote" || exit 1
 git config user.email test@example.com
 git config user.name Test
 git switch -q -c staging
@@ -1158,6 +1268,7 @@ mkdir -p .claude/skills/demo .claude/agents .claude/worktrees/otra
 echo skill >.claude/skills/demo/SKILL.md
 echo agent >.claude/agents/demo.agent.md
 echo copia >.claude/worktrees/otra/fichero
+guard
 echo 'FORGE_TOKEN=lote' >.env
 # Repositorios anidados e ignorados: un worktree de Claude Code y un paquete instalado desde una ruta local.
 git init -q .claude/worktrees/anidado
@@ -1178,6 +1289,7 @@ check "el worktree tiene los agentes de la copia principal" test -f "${wt}/.clau
 check "el worktree no copia los worktrees de la herramienta" test ! -e "${wt}/.claude/worktrees"
 check "el worktree no copia repositorios anidados" test ! -e "${wt}/apm_modules"
 check "el worktree no conserva una copia del .env" bash -c "test ! -e '${wt}/.env' || test -L '${wt}/.env'"
+guard
 echo 'FORGE_TOKEN=lote-actualizado' >.env
 check "el worktree lee el .env actualizado" bash -c "cd '${wt}' && source '${skills}/check-status/scripts/gh.sh' && load_github_token && test \"\$GH_TOKEN\" = lote-actualizado"
 check "el worktree queda sin cambios" test -z "$(git -C "$wt" status --porcelain)"
@@ -1188,11 +1300,11 @@ check "manage-branch --worktree rechaza una ruta ocupada" bash -c "! '$branch_sh
 check "manage-branch --worktree=RUTA usa esa ruta" "$branch_sh" 15 docs lote-cuatro "--worktree=${work}/lote-otra"
 check "el worktree de --worktree=RUTA está en su rama" test "$(git -C "${work}/lote-otra" rev-parse --abbrev-ref HEAD)" = 15-docs-lote-cuatro
 check "manage-branch --worktree= sin ruta falla" bash -c "! '$branch_sh' 16 feat lote-cinco --worktree= 2>/dev/null"
-cd "$wt"
+cd "$wt" || exit 1
 check "pull-changes en un worktree sale con 0 con staging abierta en otro" bash -c "'$pull' | grep -q 'staging está abierta en otro worktree'"
 check "pull-changes no mueve staging abierta en otro worktree" test "$(git rev-parse staging)" = "$(git rev-parse origin/staging~1)"
 check "pull-changes --simple en un worktree falla con staging abierta en otro" bash -c "! '$pull' --simple 2>/dev/null"
-cd "${work}/lote"
+cd "${work}/lote" || exit 1
 check "pull-changes en la copia principal sigue adelantando staging" "$pull"
 check "staging queda en origin/staging" test "$(git rev-parse staging)" = "$(git rev-parse origin/staging)"
 
@@ -1230,6 +1342,293 @@ check "manage-branch hace fetch sin preguntas" grep -qx 'fetch prompt=0 ssh=ssh 
 git switch -q staging
 check "manage-branch --worktree=RUTA acepta una ruta que empieza por guion" "$branch_sh" 18 feat ruta-guion "--worktree=-guion"
 check "el worktree de la ruta con guion está en su rama" test "$(git -C "${work}/lote/-guion" rev-parse --abbrev-ref HEAD)" = 18-feat-ruta-guion
+
+
+# install-git-hooks: los cuatro hooks (commit-msg, pre-commit, post-commit y post-merge) en un
+# repositorio desechable con las skills instaladas.
+# Sin la config global de git: un core.hooksPath de la persona no puede cambiar el resultado.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+installer="${skills}/commit-changes/scripts/install-git-hooks.sh"
+hooks_repo="${work}/hooks-repo"
+git clone -q "${work}/origin.git" "$hooks_repo" 2>/dev/null
+mkdir -p "${hooks_repo}/.claude/skills" "${hooks_repo}/.agents/skills"
+cp -R "${skills}/commit-changes" "${hooks_repo}/.claude/skills/commit-changes"
+cp -R "${skills}/check-status" "${hooks_repo}/.claude/skills/check-status"
+cd "$hooks_repo" || exit 1
+git config user.email test@example.com
+git config user.name Test
+hooks_installer=".claude/skills/commit-changes/scripts/install-git-hooks.sh"
+hooks_status() { .claude/skills/check-status/scripts/check-status.sh 2>/dev/null | grep '^Hooks de git:'; }
+
+check "check-status dice Hooks de git: faltan antes de instalar" test "$(hooks_status)" = "Hooks de git: faltan"
+check "install-git-hooks instala los cuatro hooks" bash -c "bash '$hooks_installer' && test -x .git/hooks/commit-msg && test -x .git/hooks/pre-commit && test -x .git/hooks/post-commit && test -x .git/hooks/post-merge"
+check "los hooks llevan la marca del paquete en la línea 2" bash -c "for h in commit-msg pre-commit post-commit post-merge; do test \"\$(sed -n 2p .git/hooks/\$h)\" = '# delivery-workflow: git hook' || exit 1; done"
+hooks_sum=$(cat .git/hooks/commit-msg .git/hooks/pre-commit .git/hooks/post-commit .git/hooks/post-merge | shasum)
+hooks_again=$(bash "$hooks_installer")
+check "install-git-hooks otra vez no cambia nada" test "$(cat .git/hooks/commit-msg .git/hooks/pre-commit .git/hooks/post-commit .git/hooks/post-merge | shasum)" = "$hooks_sum"
+check "install-git-hooks otra vez dice que ya está instalado" bash -c '[[ $(grep -c "ya instalado" <<<"$1") -eq 4 ]]' _ "$hooks_again"
+check "check-status dice Hooks de git: instalados después" test "$(hooks_status)" = "Hooks de git: instalados"
+check "install-git-hooks no deja temporales en la carpeta de hooks" bash -c '! ls .git/hooks | grep -v "\.sample$" | grep -qE "^(commit-msg|pre-commit|post-commit|post-merge)\."'
+
+# Un hook del paquete que ya no coincide con el actual: --status lo dice y la instalación lo reescribe.
+hooks_current=$(cat .git/hooks/commit-msg)
+printf '# versión antigua\n' >>.git/hooks/commit-msg
+check "--status dice desactualizados con un hook del paquete distinto del actual" test "$(bash "$hooks_installer" --status)" = desactualizados
+check "check-status dice Hooks de git: desactualizados" test "$(hooks_status)" = "Hooks de git: desactualizados"
+check "la instalación reescribe el hook desactualizado" bash -c "bash '$hooks_installer' | grep -q '^commit-msg: actualizado' && test \"\$(cat .git/hooks/commit-msg)\" = \"\$1\"" _ "$hooks_current"
+check "tras reescribirlo, --status dice instalados" test "$(bash "$hooks_installer" --status)" = instalados
+chmod -x .git/hooks/pre-commit
+check "un hook del paquete sin permiso de ejecución está desactualizado" test "$(bash "$hooks_installer" --status)" = desactualizados
+bash "$hooks_installer" >/dev/null
+check "la instalación devuelve el permiso de ejecución" test -x .git/hooks/pre-commit
+
+# Paso 2: el mensaje.
+check "commit-msg rechaza un mensaje mal formado" bash -c "! git commit -q --allow-empty -m 'Arreglo cosas.' 2>/dev/null"
+bad_commit=$(git commit -q --allow-empty -m "Arreglo cosas." 2>&1)
+check "commit-msg no crea el commit rechazado" test "$(git log --oneline | grep -c 'Arreglo')" -eq 0
+check "commit-msg repite el mensaje de check-commit" grep -q "^El commit no es un Conventional Commit: Arreglo cosas\.$" <<<"$bad_commit"
+check "commit-msg dice los tipos válidos" grep -q "Tipos: feat, fix" <<<"$bad_commit"
+check "commit-msg deja pasar un mensaje válido" git commit -q --allow-empty -m "fix: handle empty titles"
+check "commit-msg ignora las líneas de comentario" git commit -q --allow-empty -m "fix: keep the title" -m "# comentario sin tipo"
+check "commit-msg deja pasar un fixup!" git commit -q --allow-empty -m "fixup! fix: handle empty titles"
+check "commit-msg deja pasar un squash!" git commit -q --allow-empty -m "squash! fix: handle empty titles"
+git switch -q -c hooks-merge
+git commit -q --allow-empty -m "feat: add a branch commit"
+git switch -q -
+git commit -q --allow-empty -m "fix: add a base commit"
+check "commit-msg no comprueba un commit de merge" git merge -q --no-ff hooks-merge -m "Merge branch hooks-merge"
+
+# Paso 3: el .env.
+guard
+echo valor-privado-9f3 >.env
+mkdir -p sub
+echo valor-privado-9f3 >sub/.env
+env_commit=$(git add -f .env && git commit -q -m "chore: add env" 2>&1)
+check "pre-commit rechaza el .env" test -n "$env_commit"
+check "pre-commit nombra el .env" grep -qx "  \.env" <<<"$env_commit"
+check "pre-commit nunca escribe el contenido" bash -c '! grep -q "valor-privado-9f3" <<<"$1"' _ "$env_commit"
+git reset -q
+env_commit=$(git add -f sub/.env && git commit -q -m "chore: add env" 2>&1)
+check "pre-commit rechaza un .env en una carpeta" grep -qx "  sub/\.env" <<<"$env_commit"
+git reset -q
+echo ejemplo >.env.example
+echo ejemplo >.env.local.example
+echo ejemplo >.env.sample
+git add .env.example .env.local.example .env.sample
+check "pre-commit deja pasar .env.example y parecidos" git commit -q -m "chore: add env examples"
+guard
+rm -f .env sub/.env
+
+# Pasos 4 y 5 en repositorios aparte: un hook propio y core.hooksPath.
+own_repo="${work}/hooks-own"
+git clone -q "${work}/origin.git" "$own_repo" 2>/dev/null
+mkdir -p "${own_repo}/.agents/skills"
+cp -R "${skills}/commit-changes" "${own_repo}/.agents/skills/commit-changes"
+cd "$own_repo" || exit 1
+git config user.email test@example.com
+git config user.name Test
+printf '#!/bin/sh\necho hook-propio\n' >.git/hooks/pre-commit
+chmod +x .git/hooks/pre-commit
+own_before=$(cat .git/hooks/pre-commit)
+own_out=$(bash .agents/skills/commit-changes/scripts/install-git-hooks.sh)
+check "con un pre-commit propio, no lo toca" test "$(cat .git/hooks/pre-commit)" = "$own_before"
+check "con un pre-commit propio, escribe la línea para encadenarlo" grep -q -- '--run pre-commit "\$@"' <<<"$own_out"
+check "con un pre-commit propio, instala el commit-msg" test -x .git/hooks/commit-msg
+check "con un pre-commit propio, el estado es otro gestor" test "$(bash .agents/skills/commit-changes/scripts/install-git-hooks.sh --status)" = "otro gestor"
+git commit -q --allow-empty -m "chore: with own hook" >/dev/null 2>&1
+bad_own=$(git commit -q --allow-empty -m "Sin tipo." 2>&1)
+check "con skills en .agents/skills, commit-msg también rechaza" grep -q "^El commit no es un Conventional Commit" <<<"$bad_own"
+chain=$(sed -n 's/^  \(if \[ -f .*\)$/\1/p' <<<"$own_out")
+printf '#!/bin/sh\n%s\n' "$chain" >.git/hooks/pre-commit
+check "el hook propio encadenado cuenta como instalado" test "$(bash .agents/skills/commit-changes/scripts/install-git-hooks.sh --status)" = instalados
+
+# Hooks propios de post-commit y post-merge: tampoco se pisan, y sus líneas de encadenado pasan
+# lo que git les dé (post-commit) y el indicador de squash (post-merge), como commit-msg pasa el fichero.
+printf '#!/bin/sh\necho hook-propio-post\n' >.git/hooks/post-commit
+printf '#!/bin/sh\necho hook-propio-merge\n' >.git/hooks/post-merge
+chmod +x .git/hooks/post-commit .git/hooks/post-merge
+own_post_before=$(cat .git/hooks/post-commit)
+own_merge_before=$(cat .git/hooks/post-merge)
+own_out2=$(bash .agents/skills/commit-changes/scripts/install-git-hooks.sh)
+check "con un post-commit propio, no lo toca" test "$(cat .git/hooks/post-commit)" = "$own_post_before"
+check "con un post-merge propio, no lo toca" test "$(cat .git/hooks/post-merge)" = "$own_merge_before"
+check "con un post-commit propio, escribe la línea para encadenarlo" grep -q -- '--run post-commit "\$@"' <<<"$own_out2"
+check "con un post-merge propio, la línea de encadenado pasa el squash" grep -q -- '--run post-merge "\$1"' <<<"$own_out2"
+check "con hooks propios de post-commit y post-merge, el estado es otro gestor" test "$(bash .agents/skills/commit-changes/scripts/install-git-hooks.sh --status)" = "otro gestor"
+guard
+echo secreto >.env
+check "la línea de encadenado rechaza el .env" bash -c "git add -f .env && ! git commit -q -m 'chore: add env' 2>/dev/null"
+git reset -q
+guard
+rm -f .env
+
+hp_repo="${work}/hooks-path"
+git clone -q "${work}/origin.git" "$hp_repo" 2>/dev/null
+mkdir -p "${hp_repo}/.claude/skills"
+cp -R "${skills}/commit-changes" "${hp_repo}/.claude/skills/commit-changes"
+cd "$hp_repo" || exit 1
+git config core.hooksPath .husky
+hp_out=$(bash .claude/skills/commit-changes/scripts/install-git-hooks.sh)
+check "con core.hooksPath, el script lo dice" grep -q "core.hooksPath" <<<"$hp_out"
+check "con core.hooksPath, no escribe .git/hooks/commit-msg" test ! -e .git/hooks/commit-msg
+check "con core.hooksPath, no escribe .git/hooks/pre-commit" test ! -e .git/hooks/pre-commit
+check "con core.hooksPath, no escribe .git/hooks/post-commit" test ! -e .git/hooks/post-commit
+check "con core.hooksPath, no escribe .git/hooks/post-merge" test ! -e .git/hooks/post-merge
+check "con core.hooksPath, no crea la carpeta" test ! -e .husky
+check "con core.hooksPath, escribe la línea de commit-msg" grep -q -- '--run commit-msg "\$1"' <<<"$hp_out"
+check "con core.hooksPath, escribe la línea de post-commit" grep -q -- '--run post-commit "\$@"' <<<"$hp_out"
+check "con core.hooksPath, la línea de post-merge pasa el squash" grep -q -- '--run post-merge "\$1"' <<<"$hp_out"
+check "con core.hooksPath, el estado es otro gestor" test "$(bash .claude/skills/commit-changes/scripts/install-git-hooks.sh --status)" = "otro gestor"
+
+# Paso 7: un worktree usa los hooks de la carpeta común, y la skill de la copia principal.
+cd "$hooks_repo" || exit 1
+git worktree add -q "${work}/hooks-wt" -b hooks-wt 2>/dev/null
+cd "${work}/hooks-wt" || exit 1
+guard
+rm -rf .claude .agents
+check "en un worktree, la skill se busca en la copia principal" bash -c "! git commit -q --allow-empty -m 'Sin tipo.' 2>/dev/null"
+check "en un worktree, un mensaje válido pasa" git commit -q --allow-empty -m "fix: commit from a worktree"
+guard
+echo secreto >.env
+check "en un worktree, el .env se rechaza" bash -c "git add -f .env && ! git commit -q -m 'chore: add env' 2>/dev/null"
+git reset -q
+guard
+rm -f .env
+check "en un worktree, install-git-hooks no crea hooks propios" test ! -e "$(git rev-parse --git-dir)/hooks/commit-msg"
+mv "${hooks_repo}/.claude" "${hooks_repo}/.claude.off"
+check "sin la skill instalada, el commit pasa" git commit -q --allow-empty -m "Sin tipo."
+no_skill=$(git commit -q --allow-empty -m "Sin tipo otra vez." 2>&1)
+check "sin la skill instalada, avisa por stderr" grep -q "no encuentro commit-changes/scripts/check-commit.sh" <<<"$no_skill"
+mv "${hooks_repo}/.claude.off" "${hooks_repo}/.claude"
+
+# Paso 8: post-commit y post-merge reindexan la documentación del proyecto en segundo plano.
+# La skill setup-docs-rag instalada, un node doble en el PATH que anota cada llamada y un .docs-rag fingido.
+cp -R "${skills}/setup-docs-rag" "${hooks_repo}/.claude/skills/setup-docs-rag"
+cd "${hooks_repo}" || exit 1
+mkdir -p "${work}/node-bin"
+cat >"${work}/node-bin/node" <<'NODE'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_NODE_LOG"
+exit 0
+NODE
+chmod +x "${work}/node-bin/node"
+export FAKE_NODE_LOG="${work}/node.log"
+nodebin="${work}/node-bin"
+espera_log() {
+  local archivo=$1 texto=$2 i
+  for i in $(seq 1 100); do grep -q "$texto" "$archivo" 2>/dev/null && return 0; sleep 0.1; done
+  return 1
+}
+
+# Sin RAG no hay línea RAG y ni el commit ni el merge lanzan node (Escenario 7).
+: >"$FAKE_NODE_LOG"
+check "sin .docs-rag, check-status no escribe línea RAG" bash -c "! .claude/skills/check-status/scripts/check-status.sh --gates 2>/dev/null | grep -q '^RAG del proyecto:'"
+PATH="${nodebin}:${PATH}" git commit -q --allow-empty -m "fix: commit without rag"
+git switch -q -c rag-branch
+PATH="${nodebin}:${PATH}" git commit -q --allow-empty -m "feat: branch for the merge"
+git switch -q -
+PATH="${nodebin}:${PATH}" git merge -q --no-ff rag-branch -m "Merge branch rag-branch"
+check "sin .docs-rag, el commit y el merge no lanzan node" test ! -s "$FAKE_NODE_LOG"
+
+# Con RAG del proyecto: el commit y el merge lanzan node reindex con su disparador (Escenario 8).
+mkdir -p .docs-rag
+cat >.docs-rag/inventory.json <<'INV'
+{
+  "collection": "docs_v2_hooks",
+  "updated": "hoy",
+  "packages": {
+    "project:hooks-repo": {
+      "package": "hooks-repo",
+      "ecosystem": "project",
+      "status": "indexed",
+      "chunks": 1,
+      "files": {}
+    }
+  }
+}
+INV
+check "con .docs-rag, check-status escribe línea RAG" bash -c ".claude/skills/check-status/scripts/check-status.sh --gates 2>/dev/null | grep -q '^RAG del proyecto: '"
+: >"$FAKE_NODE_LOG"
+printf '# Demo\n' >README.md
+git add README.md
+PATH="${nodebin}:${PATH}" git commit -q -m "docs: add the readme"
+check "los hooks descartan la salida de node, que ya anota reindex en el log" bash -c "grep -q 'reindex --trigger commit </dev/null >/dev/null 2>&1 &' .git/hooks/post-commit && grep -q 'reindex --trigger merge </dev/null >/dev/null 2>&1 &' .git/hooks/post-merge"
+check "post-commit lanza node reindex tras el commit" espera_log "$FAKE_NODE_LOG" 'reindex --trigger commit$'
+: >"$FAKE_NODE_LOG"
+git switch -q -c rag-merge-branch
+PATH="${nodebin}:${PATH}" git commit -q --allow-empty -m "feat: branch for post-merge"
+git switch -q -
+PATH="${nodebin}:${PATH}" git merge -q --no-ff rag-merge-branch -m "Merge branch rag-merge-branch"
+check "post-merge lanza node reindex tras el merge" espera_log "$FAKE_NODE_LOG" 'reindex --trigger merge$'
+
+# Montado con --no-project: no hay paquete project que vigilar, el commit no lanza node (Escenario 7).
+cat >.docs-rag/inventory.json <<'INV'
+{
+  "collection": "docs_v2_hooks",
+  "updated": "hoy",
+  "packages": {
+    "npm:react": {
+      "package": "react",
+      "ecosystem": "npm",
+      "status": "indexed",
+      "chunks": 2
+    }
+  }
+}
+INV
+: >"$FAKE_NODE_LOG"
+PATH="${nodebin}:${PATH}" git commit -q --allow-empty -m "fix: no project package"
+check "montado con --no-project, el commit no lanza node" test ! -s "$FAKE_NODE_LOG"
+
+# Con node real: el reindexado de verdad decide sin conectar con Qdrant ni con Ollama. El inventario
+# conoce el README tal cual está: nada que hacer, y esa decisión se toma antes de sondear ningún
+# servicio, esté la máquina como esté (RF-14). El commit termina normal y el log dice por qué se
+# saltó (RF-18). Los servicios apagados se prueban con dobles en tests/setup-docs-rag.test.mjs.
+digest_readme=$(printf '# Demo\n' | shasum -a 256 | cut -d' ' -f1)
+cat >.docs-rag/inventory.json <<INV
+{
+  "collection": "docs_v2_hooks",
+  "updated": "hoy",
+  "packages": {
+    "project:hooks-repo": {
+      "package": "hooks-repo",
+      "ecosystem": "project",
+      "status": "indexed",
+      "chunks": 1,
+      "files": {
+        "README.md": "$digest_readme"
+      }
+    }
+  }
+}
+INV
+cat >.docs-rag/request.json <<'REQ'
+{
+  "packages": [
+    {
+      "package": "hooks-repo",
+      "ecosystem": "project",
+      "files": [],
+      "version": "0",
+      "runtime": false
+    }
+  ]
+}
+REQ
+: >.docs-rag/reindex.log
+git commit -q --allow-empty -m "fix: commit with nothing to do"
+git commit -q --allow-empty -m "fix: another commit with nothing to do"
+check "con nada pendiente, los dos commits terminan normal" test "$(git log --oneline | grep -c 'nothing to do')" -eq 2
+check "el log dice que no había nada que reindexar" espera_log ".docs-rag/reindex.log" "saltado: sin cambios"
+check "el reindexado no deja nada nuevo en git status" bash -c '! git status --porcelain | grep -q "\.docs-rag"'
+
+# El inventario roto: la línea RAG lo dice, sin sondear nada (determinista con o sin servicios).
+printf '{roto' >.docs-rag/inventory.json
+check "con el inventario roto, la línea RAG lo dice" bash -c ".claude/skills/check-status/scripts/check-status.sh --gates 2>/dev/null | grep -q '^RAG del proyecto: no se pudo comprobar'"
+sleep 1
+
+cd "$package" || exit 1
+unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
 
 
 echo

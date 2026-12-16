@@ -61,3 +61,24 @@ test("ciclo_lite_alineado_en_skill_plantilla_readme_y_glosario", () => {
     assert.doesNotMatch(text, /`?chore`? o `?docs`? (que toca|pequeño|de como mucho|de hasta)/, `${name}: el ciclo lite no se limita a chore o docs`);
   }
 });
+
+// La spec corta tiene las mismas tasks de Pull request que la completa: commit y pedir la revisión.
+test("spec_corta_trae_la_task_de_pedir_la_revision", () => {
+  const assets = join(root, ".apm/skills/issue-spec/assets");
+  const pullRequest = (file) => readFileSync(join(assets, file), "utf8").split("### Fase 4: Pull request")[1] ?? "";
+  const tasks = (file) => [...pullRequest(file).matchAll(/^- \[ \] \*\*TASK-\d+:\*\* (.+)$/gm)].map((m) => m[1].trim());
+  assert.deepEqual(tasks("spec-lite.md"), tasks("tasks.md"), "la spec corta y la completa piden lo mismo en Pull request");
+  assert.ok(tasks("spec-lite.md").some((title) => /^Pedir la revisión/.test(title)), "la spec corta trae la task de pedir la revisión");
+  assert.equal((pullRequest("spec-lite.md").match(/\*\*Agente:\*\* `orquestador`/g) ?? []).length, 2, "las dos son del orquestador");
+  const stepOne = liteSection().split("\n1. ")[1]?.split("\n2. ")[0] ?? "";
+  assert.match(stepOne, /cuatro tasks \(el cambio, su comprobación, el commit y pedir la revisión\)/);
+});
+
+test("ciclo_lite_lanza_el_script_antes_y_despues_del_code_tester", () => {
+  // Escenario 11: como en el ciclo completo, el script va antes del code-tester y --only tests después.
+  const lite = liteSection();
+  const step = lite.split("2. **")[1]?.split("3. **")[0] ?? "";
+  assert.ok(step, "el ciclo lite debe tener el paso 2");
+  assert.match(step, /esa ronda es el cierre del bloque de código: como en el ciclo completo, `checks\.mjs run --baseline <tmp>\/delivery-<N>-r0-1\/checks-baseline\.json` antes y `checks\.mjs run --baseline <tmp>\/delivery-<N>-r0-1\/checks-baseline\.json --only tests` después; con `fail`, no se lanza y la ronda falla con las comprobaciones del script/);
+  assert.match(step, /comentario `<!-- Ronda 1 -->` con su línea `Tasks:` y su línea `Comprobaciones:`/);
+});

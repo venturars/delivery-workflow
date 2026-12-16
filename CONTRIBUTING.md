@@ -6,7 +6,7 @@ Esta guía lleva un cambio desde la issue hasta la pull request. La leen agentes
 
 delivery-workflow es un paquete [APM](https://github.com/microsoft/apm) con skills y agentes que llevan una tarea desde la idea hasta la revisión en el forge del proyecto. Lee, en este orden:
 
-1. [README.md](README.md): qué hace el paquete, cómo se instala y cómo se usa.
+1. [README.md](README.md) y [docs/INSTALLATION.md](docs/INSTALLATION.md): qué hace el paquete, cómo se instala y cómo se usa.
 2. [GLOSSARY.md](GLOSSARY.md): el vocabulario del flujo.
 3. La issue del cambio: qué cambia y por qué.
 
@@ -14,7 +14,7 @@ Necesitas `git`, [GitHub CLI](https://cli.github.com), Node, APM y un `.env` con
 
 ## Trabajar en este repositorio
 
-Este repositorio es el paquete: su fuente son las skills y los agentes de `.apm/`. No instales aquí `venturars/delivery-workflow`, que es para [otro proyecto](README.md#instalar-el-paquete). Despliega la copia local para tener los agentes y las skills del flujo (`/delivery-workflow`, `/check-status`, `say-it-straight`…) mientras lo cambias.
+Este repositorio es el paquete: su fuente son las skills y los agentes de `.apm/`. No instales aquí `venturars/delivery-workflow`, que es para [otro proyecto](docs/INSTALLATION.md#instalar-el-paquete). Despliega la copia local para tener los agentes y las skills del flujo (`/delivery-workflow`, `/check-status`, `say-it-straight`…) mientras lo cambias.
 
 1. Clona el repositorio y entra en su raíz.
 2. Despliega el paquete local en tu herramienta (`opencode`, `claude`, `cursor`, `codex` o varias separadas por comas):
@@ -23,11 +23,13 @@ Este repositorio es el paquete: su fuente son las skills y los agentes de `.apm/
    apm install --target opencode
    ```
 
-3. Crea el `.env` con tu token, como explica [El token de GitHub](README.md#el-token-de-github).
+3. Crea el `.env` con tu token, como explica [El token de GitHub](docs/INSTALLATION.md#el-token-de-github).
 4. Abre tu herramienta en la raíz. En opencode, usa 2.4.3 o superior (`/check-status` avisa si la CLI es más antigua) y ejecuta antes `/configure-models` ([Modelos de los agentes](docs/MODELS.md)).
 5. Llama al orquestador `delivery-workflow` ([cómo llamarlo](README.md#uso)) para abrir la issue, la rama y la pull request de tu cambio.
 
 Lo que genera `apm install` es de tu máquina y no se sube: `apm_modules/`, `apm.lock.yaml`, los directorios de tu herramienta y, con opencode, `opencode.json` (en `.gitignore`). No los edites a mano: cambia `.apm/` y vuelve a ejecutar `apm install --target …`.
+
+Los cambios de MCP en `apm.yml` sí se suben: commitea `.mcp.json` y `.codex/config.toml` tal como los regenera `apm install` en la misma pull request.
 
 ## Reglas
 

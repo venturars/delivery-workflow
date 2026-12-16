@@ -1,0 +1,195 @@
+{
+  "data": [
+    {
+      "id": "U3Bhbjo2",
+      "name": "claude/SubagentStop",
+      "context": {
+        "trace_id": "ab0acad0f041948919bae22e1d10d59c",
+        "span_id": "f39e2812bdc5223e"
+      },
+      "span_kind": "AGENT",
+      "parent_id": "d3d07273961473a2",
+      "start_time": "2026-12-14T16:20:23.568000+00:00",
+      "end_time": "2026-12-14T16:20:23.872000+00:00",
+      "status_code": "OK",
+      "status_message": "",
+      "attributes": {
+        "input.value": "Issue: 381\nHuella: 0123456789abcdef\nRonda: 5\nTask: TASK-05\nImplementa la task de ejemplo.",
+        "metadata.issue": "381",
+        "metadata.duration_ms": 304,
+        "metadata.subagent": "concept-tester",
+        "metadata.harness_event": "SubagentStop",
+        "metadata.tool": "claude",
+        "metadata.package_version": "0.0.0-test",
+        "metadata.task": "TASK-05",
+        "metadata.round": "5",
+        "metadata.huella": "0123456789abcdef",
+        "llm.token_count.total": 1650,
+        "llm.token_count.prompt": 1300,
+        "llm.token_count.completion": 350,
+        "llm.model_name": "claude-opus-4-7",
+        "session.id": "sess-demo-2",
+        "output.value": "Hecho. Sin hallazgos.",
+        "gen_ai.usage.output_tokens": 350,
+        "gen_ai.usage.input_tokens": 1300,
+        "gen_ai.request.model": "claude-opus-4-7"
+      },
+      "events": []
+    },
+    {
+      "id": "U3Bhbjo1",
+      "name": "claude/SubagentStop",
+      "context": {
+        "trace_id": "ab0acad0f041948919bae22e1d10d59c",
+        "span_id": "6de3c95d4f8160fb"
+      },
+      "span_kind": "AGENT",
+      "parent_id": "d3d07273961473a2",
+      "start_time": "2026-12-14T16:20:23.250000+00:00",
+      "end_time": "2026-12-14T16:20:23.553000+00:00",
+      "status_code": "OK",
+      "status_message": "",
+      "attributes": {
+        "input.value": "Issue: 381\nHuella: 0123456789abcdef\nRonda: 3\nTask: TASK-04\nImplementa la task de ejemplo.",
+        "metadata.issue": "381",
+        "metadata.duration_ms": 303,
+        "metadata.subagent": "concept-developer",
+        "metadata.harness_event": "SubagentStop",
+        "metadata.tool": "claude",
+        "metadata.package_version": "0.0.0-test",
+        "metadata.task": "TASK-04",
+        "metadata.round": "3",
+        "metadata.huella": "0123456789abcdef",
+        "llm.token_count.total": 1540,
+        "llm.token_count.prompt": 1200,
+        "llm.token_count.completion": 340,
+        "llm.model_name": "claude-opus-4-7",
+        "session.id": "sess-demo-2",
+        "output.value": "Hecho. Sin hallazgos.",
+        "gen_ai.usage.output_tokens": 340,
+        "gen_ai.usage.input_tokens": 1200,
+        "gen_ai.request.model": "claude-opus-4-7"
+      },
+      "events": []
+    },
+    {
+      "id": "U3Bhbjo0",
+      "name": "claude/SessionStart",
+      "context": {
+        "trace_id": "ab0acad0f041948919bae22e1d10d59c",
+        "span_id": "d3d07273961473a2"
+      },
+      "span_kind": "AGENT",
+      "parent_id": null,
+      "start_time": "2026-12-14T16:20:23.217000+00:00",
+      "end_time": "2026-12-14T16:20:23.217000+00:00",
+      "status_code": "OK",
+      "status_message": "",
+      "attributes": {
+        "metadata.harness_event": "SessionStart",
+        "metadata.tool": "claude",
+        "metadata.package_version": "0.0.0-test",
+        "llm.model_name": "claude-opus-4-7",
+        "session.id": "sess-demo-2",
+        "gen_ai.request.model": "claude-opus-4-7"
+      },
+      "events": []
+    },
+    {
+      "id": "U3Bhbjoz",
+      "name": "claude/SubagentStop",
+      "context": {
+        "trace_id": "4227acf4ec834d2cd5ef237a56bccc25",
+        "span_id": "e7ac72d5d95df1be"
+      },
+      "span_kind": "AGENT",
+      "parent_id": "d5de5c03e4cca68a",
+      "start_time": "2026-12-14T16:19:52.481000+00:00",
+      "end_time": "2026-12-14T16:19:52.783000+00:00",
+      "status_code": "OK",
+      "status_message": "",
+      "attributes": {
+        "input.value": "Issue: 380\nHuella: d3ec148274c2abbb\nRonda: 5\nTask: TASK-05\nImplementa la task de ejemplo.",
+        "metadata.issue": "380",
+        "metadata.duration_ms": 302,
+        "metadata.subagent": "code-tester",
+        "metadata.harness_event": "SubagentStop",
+        "metadata.tool": "claude",
+        "metadata.package_version": "0.0.0-test",
+        "metadata.task": "TASK-05",
+        "metadata.round": "5",
+        "metadata.huella": "d3ec148274c2abbb",
+        "llm.token_count.total": 1650,
+        "llm.token_count.prompt": 1300,
+        "llm.token_count.completion": 350,
+        "llm.model_name": "claude-sonnet-5-5",
+        "session.id": "sess-demo-1",
+        "output.value": "Hecho. Sin hallazgos.",
+        "gen_ai.usage.output_tokens": 350,
+        "gen_ai.usage.input_tokens": 1300,
+        "gen_ai.request.model": "claude-sonnet-5-5"
+      },
+      "events": []
+    },
+    {
+      "id": "U3Bhbjoy",
+      "name": "claude/SubagentStop",
+      "context": {
+        "trace_id": "4227acf4ec834d2cd5ef237a56bccc25",
+        "span_id": "5601d81b83b3f2eb"
+      },
+      "span_kind": "AGENT",
+      "parent_id": "d5de5c03e4cca68a",
+      "start_time": "2026-12-14T16:19:52.151000+00:00",
+      "end_time": "2026-12-14T16:19:52.455000+00:00",
+      "status_code": "OK",
+      "status_message": "",
+      "attributes": {
+        "input.value": "Issue: 380\nHuella: d3ec148274c2abbb\nRonda: 3\nTask: TASK-04\nImplementa la task de ejemplo.",
+        "metadata.issue": "380",
+        "metadata.duration_ms": 304,
+        "metadata.subagent": "code-developer",
+        "metadata.harness_event": "SubagentStop",
+        "metadata.tool": "claude",
+        "metadata.package_version": "0.0.0-test",
+        "metadata.task": "TASK-04",
+        "metadata.round": "3",
+        "metadata.huella": "d3ec148274c2abbb",
+        "llm.token_count.total": 1540,
+        "llm.token_count.prompt": 1200,
+        "llm.token_count.completion": 340,
+        "llm.model_name": "claude-sonnet-5-5",
+        "session.id": "sess-demo-1",
+        "output.value": "Hecho. Sin hallazgos.",
+        "gen_ai.usage.output_tokens": 340,
+        "gen_ai.usage.input_tokens": 1200,
+        "gen_ai.request.model": "claude-sonnet-5-5"
+      },
+      "events": []
+    },
+    {
+      "id": "U3Bhbjox",
+      "name": "claude/SessionStart",
+      "context": {
+        "trace_id": "4227acf4ec834d2cd5ef237a56bccc25",
+        "span_id": "d5de5c03e4cca68a"
+      },
+      "span_kind": "AGENT",
+      "parent_id": null,
+      "start_time": "2026-12-14T16:19:52.089000+00:00",
+      "end_time": "2026-12-14T16:19:52.089000+00:00",
+      "status_code": "OK",
+      "status_message": "",
+      "attributes": {
+        "metadata.harness_event": "SessionStart",
+        "metadata.tool": "claude",
+        "metadata.package_version": "0.0.0-test",
+        "llm.model_name": "claude-sonnet-5-5",
+        "session.id": "sess-demo-1",
+        "gen_ai.request.model": "claude-sonnet-5-5"
+      },
+      "events": []
+    }
+  ],
+  "next_cursor": null
+}

@@ -152,13 +152,16 @@ const KNOWN = {
   ".apm/skills/configure-models/assets/agent-profiles.json": CANDIDATES,
   // El orquestador nombra el campo `Task` del encargo en una lista de etiquetas, sin «:».
   ".apm/skills/delivery-workflow/SKILL.md": ["Task"],
+  // tool-paths describe cómo continúa subagentes cada herramienta: `Agent` y `SendMessage` en Claude Code, `resume` en `Task` en Cursor.
+  ".apm/skills/delivery-workflow/references/tool-paths.md": ["Agent", "SendMessage", "Task"],
   // report-feedback escribe la línea «Task» del encargo.
   ".apm/skills/report-feedback/scripts/report-feedback.mjs": ["Task"],
   // Mensajes de error de la API de GitHub sobre artefactos de Actions.
   ".apm/skills/setup-discord-notifications/assets/discord-pr-notifications/state.mjs": ["Artifact"],
 };
-// La telemetría de Langfuse lee los lanzamientos de subagentes del orquestador (`Agent`, `Task`).
-const KNOWN_DIRS = { ".apm/skills/setup-langfuse/": ["Agent", "Task"] };
+// La telemetría de Phoenix lee los lanzamientos de subagentes del orquestador (`Agent`, `Task`).
+// El plugin de opencode y la copia de las reglas de setup-rules-guard traducen y evalúan las llamadas `Task` y `Agent` (R7).
+const KNOWN_DIRS = { ".apm/skills/setup-phoenix/": ["Agent", "Task"], ".apm/skills/setup-rules-guard/": ["Agent", "Task"] };
 
 const walk = (dir) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));

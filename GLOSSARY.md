@@ -23,7 +23,7 @@ Momento en que el orquestador crea de una vez las issues de un plan y prepara en
 _Evitar_: batch, épica
 
 **Sesión**:
-Un chat del orquestador. Lleva una sola issue: la siguiente va en otro chat. El chat de un lote crea varias issues, pero no ejecuta ningún ciclo. Langfuse agrupa en una traza todo lo que pasa en una sesión.
+Un chat del orquestador. Lleva una sola issue: la siguiente va en otro chat. El chat de un lote crea varias issues, pero no ejecuta ningún ciclo. Phoenix agrupa en una traza todo lo que pasa en una sesión.
 _Evitar_: conversación (para el chat del orquestador)
 
 **Guardar un trozo**:
@@ -59,7 +59,7 @@ El comentario que `/review-pr` publica con un check en rojo. Empieza por `## Rev
 El comentario `## Advertencia de revisión` sobre un punto que se queda sin cambiar. No cuenta como cambio pedido.
 
 **Otra pasada**:
-Momento en que la persona confirma que el ciclo vuelve a empezar después de que falle la novena ronda o su cierre.
+Momento en que la persona confirma que el ciclo vuelve a empezar después de que falle la séptima ronda o su cierre.
 
 **Solo git**:
 La forma de dejar la tarea escrita que para con la pull request enlazada, sin ciclo, para trabajar a mano. La pull request queda en draft, salvo en simple mode.
@@ -123,7 +123,7 @@ _Evitar_: consulta jurídica, dictamen
 ## Ciclo
 
 **Ciclo**:
-La sucesión de rondas y cierres que convierte la spec en código comprobado. Lo abre `concept-developer` y termina cuando un cierre pasa sin tasks pendientes o falla la novena ronda o su cierre.
+La sucesión de rondas y cierres que convierte la spec en código comprobado. Lo abre `concept-developer` y termina cuando un cierre pasa sin tasks pendientes o falla la séptima ronda o su cierre.
 _Evitar_: bucle, pipeline
 
 **Ciclo lite**:
@@ -131,11 +131,11 @@ El ciclo de una tarea de cualquier tipo que toca como mucho tres ficheros nombra
 _Evitar_: ciclo rápido, modo ligero
 
 **Ronda**:
-Una vuelta del ciclo: una task de código. `code-tester` entra en la ronda de la última y prueba todas juntas. Hay nueve como máximo.
+Una vuelta del ciclo: una task de código. `code-tester` entra en la ronda de la última y prueba todas juntas. Hay siete como máximo.
 _Evitar_: iteración, intento
 
 **Pasada**:
-Un ciclo completo de hasta nueve rondas. Una pasada nueva solo empieza con la confirmación de la persona.
+Un ciclo completo de hasta siete rondas. Una pasada nueva solo empieza con la confirmación de la persona.
 _Evitar_: ejecución, run
 
 **Bloque**:
@@ -161,9 +161,17 @@ _Evitar_: aviso, nota
 La pieza que reconoce el momento y llama a quien toca. Lanza los scripts de las skills de git y forge, sin subagentes. No escribe código ni la spec, salvo la spec corta del ciclo lite.
 _Evitar_: agente principal, coordinador
 
+**Hook de reglas**:
+El hook que rechaza la llamada que rompe una regla del flujo (force push, `git add -A`, merge, lectura del `.env`…) y dice qué hacer en su lugar. En Claude Code, Cursor y Codex lo registra `apm install`; en opencode es un plugin que instala `/setup-rules-guard`. Todas las herramientas usan las mismas reglas, aunque no todas comprueban cada una. No guarda estado ni corta la sesión. El ciclo lo necesita: `check-status` dice en `Reglas:` si está activo en la herramienta en la que se trabaja, y el orquestador no crea la issue ni lanza un subagente hasta que lo esté.
+_Evitar_: guardia, cycle-guard
+
 **Trozo**:
 Un conjunto pequeño de ficheros nombrados que se guarda en un solo commit.
 _Evitar_: cambio, parte, chunk
+
+**Hooks de git**:
+Los cuatro hooks que instala `install-git-hooks.sh` de `commit-changes`: `commit-msg` y `pre-commit` comprueban el mensaje de cada commit y rechazan un `.env` preparado, lo cree el agente, la persona o cualquier herramienta; `post-commit` y `post-merge` reindexan en segundo plano la documentación del proyecto en el RAG local, si lo hay, sin bloquear nunca. `check-status` dice si están `instalados`, si `faltan`, si están `desactualizados` o si hay `otro gestor`.
+_Evitar_: git hooks, ganchos
 
 **Rama base**:
 La rama de la que salen las ramas de trabajo y contra la que se abren las pull requests.

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   loadProfiles,
   resolveModel,
@@ -13,11 +14,14 @@ import {
   baseModel,
 } from "../.apm/skills/configure-models/scripts/configure-models.mjs";
 
-const FIXTURES = new URL("./fixtures/configure-models/", import.meta.url).pathname;
-const AGENTS = new URL("../.apm/agents/", import.meta.url).pathname;
+const FIXTURES = fileURLToPath(new URL("./fixtures/configure-models/", import.meta.url));
+const AGENTS = fileURLToPath(new URL("../.apm/agents/", import.meta.url));
 const AGENT_COUNT = readdirSync(AGENTS).length;
 const profiles = loadProfiles();
 const cursorOutput = readFileSync(join(FIXTURES, "cursor-agent-models.txt"), "utf8");
+// Codex lee su caché de modelos en CODEX_HOME (o ~/.codex). Se aísla en un directorio vacío para que el test no
+// dependa de la caché real de esta máquina (que trae modelos propios).
+process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), "cm-codex-home-"));
 
 test("los agentes del catálogo son exactamente los archivos de .apm/agents", () => {
   const files = readdirSync(AGENTS)
@@ -57,10 +61,12 @@ test("sin la cabecera «Available models» el parser no inventa modelos", () => 
   assert.deepEqual(parseCursorModels("Starting login process...\nfoo - bar"), []);
 });
 
-test("cada nivel elige el primer patrón que coincide", () => {
+test("cada nivel elige la versión más alta y, dentro de ella, la variante de esfuerzo más baja", () => {
   const models = parseCursorModels(cursorOutput);
-  assert.equal(resolveModel(profiles, "cursor", "heavy", models), "composer-2.5");
-  assert.equal(resolveModel(profiles, "cursor", "light", models), "composer-2.5");
+  // grok-4.7-low y sus variantes «fast» son ligeros: el pesado toma medium, no high ni xhigh.
+  assert.equal(resolveModel(profiles, "cursor", "heavy", models), "grok-4.7-medium");
+  assert.equal(resolveModel(profiles, "cursor", "light", models), "grok-4.7-low");
+  // Una versión más alta de otra familia gana al grok 4.7.
   const withOpus = [{ id: "claude-opus-4-8" }, ...models];
   assert.equal(resolveModel(profiles, "cursor", "heavy", withOpus), "claude-opus-4-8");
 });
@@ -144,12 +150,8 @@ test("una salida que no es una lista de modelos es desconocido", async () => {
 });
 
 test("runCommand corta un comando que no responde", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "cm-"));
-  const bin = join(dir, "colgado");
-  writeFileSync(bin, "#!/bin/sh\nsleep 30\n");
-  chmodSync(bin, 0o755);
   const started = Date.now();
-  const result = await runCommand(bin, [], { timeout: 300 });
+  const result = await runCommand(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { timeout: 300, cwd: tmpdir() });
   assert.equal(result.status, "timeout");
   assert.ok(Date.now() - started < 5000);
 });
@@ -173,7 +175,8 @@ test("detect junta modelos y propuesta por herramienta", async () => {
   const [r] = await detect({ tools: ["cursor"], run: fake({ "cursor-agent --list-models": { status: "ok", stdout: cursorOutput } }) });
   assert.equal(r.tool, "cursor");
   assert.equal(r.proposal.length, AGENT_COUNT);
-  assert.equal(r.proposal.find((p) => p.agent === "code-tester").model, "composer-2.5");
+  // El estándar toma otra base que el pesado (grok-4.7): la siguiente versión de capacidad.
+  assert.equal(r.proposal.find((p) => p.agent === "code-tester").model, "cursor-grok-4.6-medium");
 });
 
 test("sin modelos detectados ninguna propuesta lleva modelo", async () => {
@@ -310,8 +313,8 @@ test("apply escribe el modelo en todos los agentes y dos veces da los mismos arc
   const [r1] = await exec(root, ["apply"]);
   assert.equal(r1.agents.length, AGENT_COUNT);
   const first = snapshot(root);
-  assert.equal(getModelMd(first["concept-developer.md"]), "composer-2.5");
-  assert.equal(getModelMd(first["code-tester.md"]), "composer-2.5");
+  assert.equal(getModelMd(first["concept-developer.md"]), "grok-4.7-medium");
+  assert.equal(getModelMd(first["code-tester.md"]), "cursor-grok-4.6-medium");
   const [r2] = await exec(root, ["apply"]);
   assert.ok(r2.agents.every((a) => a.result === "igual"));
   assert.deepEqual(snapshot(root), first);
@@ -323,7 +326,7 @@ test("reset deja los archivos como estaban y borra lo guardado", async () => {
   await exec(root, ["apply"]);
   const state = join(root, ".git", STATE_FILE);
   assert.ok(existsSync(state));
-  assert.equal(statSync(state).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal(statSync(state).mode & 0o777, 0o600);
   await exec(root, ["reset"]);
   assert.deepEqual(snapshot(root), original);
   assert.deepEqual(JSON.parse(readFileSync(state, "utf8")).tools, {}, "no queda ninguna elección");
@@ -373,20 +376,28 @@ test("sin carpeta de agentes apply explica qué hacer", async () => {
 
 test("status: sin configurar, configurado y desincronizado", async () => {
   const root = project();
-  assert.match(statusLine({ profiles, env: {}, root }), /^sin configurar/);
+  const status = () => statusLine({ profiles, env: {}, root, tool: "cursor" });
+  assert.match(status(), /^sin configurar \(ejecuta \/configure-models\)$/);
   await exec(root, ["apply"]);
-  assert.match(statusLine({ profiles, env: {}, root }), new RegExp(`^configurado \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}[;)]`));
+  assert.match(status(), new RegExp(`^configurado \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}\\)$`));
   copyFileSync(join(AGENTS, "concept-tester.agent.md"), join(root, ".cursor", "agents", "concept-tester.md"));
-  assert.match(statusLine({ profiles, env: {}, root }), new RegExp(`^desincronizado \\(cursor ${AGENT_COUNT - 1}/${AGENT_COUNT}[;)]`));
+  assert.match(status(), new RegExp(`^desincronizado \\(cursor ${AGENT_COUNT - 1}/${AGENT_COUNT}\\): ejecuta /configure-models para volver a aplicarlo$`));
   await exec(root, ["apply"]);
-  assert.match(statusLine({ profiles, env: {}, root }), new RegExp(`^configurado \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}[;)]`));
+  assert.match(status(), new RegExp(`^configurado \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}\\)$`));
 });
 
 test("status no falla sin repo, sin carpeta de agentes ni fichero de elecciones", () => {
   const sinGit = mkdtempSync(join(tmpdir(), "cm-sg-"));
-  assert.match(statusLine({ profiles, env: {}, root: sinGit }), /no hay carpeta de agentes de opencode/);
+  for (const tool of ["opencode", "claude", "cursor", "codex"]) {
+    assert.equal(
+      statusLine({ profiles, env: {}, root: sinGit, tool }),
+      `sin configurar (no hay carpeta de agentes de ${profiles.tools[tool].name}; ejecuta apm install --target ${tool})`,
+    );
+  }
   mkdirSync(join(sinGit, ".cursor", "agents"), { recursive: true });
-  assert.match(statusLine({ profiles, env: {}, root: sinGit }), /no es un repositorio git/);
+  assert.equal(statusLine({ profiles, env: {}, root: sinGit, tool: "cursor" }), "sin configurar (no es un repositorio git)");
+  const sinElecciones = project({ declared: false });
+  assert.match(statusLine({ profiles, env: {}, root: sinElecciones, tool: "cursor" }), /^sin configurar \(ejecuta \/configure-models\)$/);
 });
 
 test("detect por la CLI devuelve la propuesta en JSON", async () => {
@@ -476,8 +487,10 @@ test("Claude sin sesión, sin comando, con fallo o con salida rara es desconocid
 test("cada nivel de Claude elige su alias", () => {
   const models = ["opus", "sonnet", "haiku"].map((id) => ({ id }));
   assert.equal(resolveModel(profiles, "claude", "heavy", models), "opus");
-  assert.equal(resolveModel(profiles, "claude", "standard", models), "sonnet");
   assert.equal(resolveModel(profiles, "claude", "light", models), "haiku");
+  // El estándar toma otra base que el pesado: se elige con la propuesta completa, no con un nivel suelto.
+  const standard = proposeAll(profiles, "claude", models).find((p) => p.agent === "code-developer");
+  assert.equal(standard.model, "sonnet");
 });
 
 const TOML = `name = "code-tester"\ndescription = "Abre la rama."\ndeveloper_instructions = "# Subagente\\n\\nHaz esto."\n`;
@@ -573,7 +586,9 @@ test("apply en Codex escribe model en los .toml, es idempotente y reset lo desha
   const original = readFileSync(file("concept-tester"), "utf8");
   await exec(root, ["apply"], allRuns);
   const first = readFileSync(file("concept-tester"), "utf8");
-  assert.equal(getModelToml(first), "gpt-5.1-codex");
+  // concept-tester es estándar: toma la otra base (gpt-5.1), no la del pesado (gpt-5.1-codex).
+  assert.equal(getModelToml(first), "gpt-5.1");
+  assert.equal(getModelToml(readFileSync(file("concept-developer"), "utf8")), "gpt-5.1-codex");
   await exec(root, ["apply"], allRuns);
   assert.equal(readFileSync(file("concept-tester"), "utf8"), first);
   await exec(root, ["reset"], allRuns);
@@ -626,7 +641,9 @@ test("mini no coincide con gemini: un Gemini Pro no cae en el nivel ligero", () 
 test("status: si ningún agente lleva modelo no dice «configurado» a secas", async () => {
   const root = project();
   await exec(root, ["apply", "--set", "code-developer=inherit"], fake({}));
-  assert.match(statusLine({ profiles, env: {}, root }), new RegExp(`^configurado, pero ningún agente lleva modelo \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}\\)`));
+  const line = statusLine({ profiles, env: {}, root, tool: "cursor" });
+  assert.match(line, new RegExp(`^configurado, pero ningún agente lleva modelo \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}\\): heredan el del chat$`));
+  assert.doesNotMatch(line, /sin base de transferencia/);
 });
 
 test("Claude: la nota enseña el plan y cómo cambiar un alias", async () => {
@@ -710,7 +727,9 @@ test("tras un primer apply fallido no queda nada guardado: status dice sin confi
 test("status con solo algunos agentes guardados no se rompe", async () => {
   const root = projectFor("codex");
   await exec(root, ["apply", "--set", "concept-tester=gpt-5.1-codex-mini"], codexDown);
-  assert.match(statusLine({ profiles, env: {}, root }), /^desincronizado|^configurado/);
+  const line = statusLine({ profiles, env: {}, root, tool: "codex" });
+  assert.match(line, new RegExp(`^(?:configurado|desincronizado) \\(codex \\d+/${AGENT_COUNT}\\)`));
+  assert.doesNotMatch(line, /sin configurar|no se pudo detectar/);
 });
 
 test("un modelo escrito a mano que no está en la lista se mantiene en el siguiente apply", async () => {
@@ -756,10 +775,15 @@ test("sin cursor-agent, detect con --models propone por nivel y no dice que fall
   const [d] = JSON.parse(await run(["detect", "--root", root, "--models", SESSION_MODELS], { run: noCursor }));
   assert.equal(d.status, "ok");
   const by = Object.fromEntries(d.proposal.map((p) => [p.agent, p.model]));
-  assert.equal(by["concept-developer"], "claude-opus-5-5-high");
-  assert.equal(by["code-developer"], "claude-sonnet-5-5-high");
-  assert.equal(by["code-tester"], "claude-sonnet-5-5-high");
+  // grok-4.7-high-fast y composer-2.5-fast llevan señal de velocidad: son ligeros, no de capacidad.
+  // Con la misma versión, gana el orden de la lista: sonnet antes que opus.
+  assert.equal(by["concept-developer"], "claude-sonnet-5-5-high");
+  assert.equal(by["code-developer"], "claude-opus-5-5-high");
+  assert.equal(by["code-tester"], "claude-opus-5-5-high");
+  // Sin otra familia de capacidad, la segunda opinión queda sin modelo y las notas lo dicen.
+  assert.equal(by["pr-second-reviewer"], null);
   assert.ok(d.notes.some((n) => n.includes("--models")));
+  assert.ok(d.notes.some((n) => n.includes("pr-second-reviewer sin modelo")));
   assert.ok(!d.notes.some((n) => n.includes("No se pudo leer")));
 });
 
@@ -767,9 +791,11 @@ test("sin cursor-agent, apply con --models escribe todos los agentes y lo guarda
   const root = project();
   const [r] = await exec(root, ["apply", "--models", SESSION_MODELS], noCursor);
   assert.equal(r.agents.length, AGENT_COUNT);
-  assert.ok(r.agents.every((a) => a.model !== null && a.result === "cambiado"));
-  assert.equal(getModelMd(snapshot(root)["code-developer.md"]), "claude-sonnet-5-5-high");
-  assert.match(statusLine({ profiles, env: {}, root }), new RegExp(`^configurado \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}[;)]`));
+  // pr-second-reviewer no tiene modelo: no hay otra familia de capacidad en el catálogo.
+  assert.ok(r.agents.filter((a) => a.agent !== "pr-second-reviewer").every((a) => a.model !== null && a.result === "cambiado"));
+  assert.equal(r.agents.find((a) => a.agent === "pr-second-reviewer").model, null);
+  assert.equal(getModelMd(snapshot(root)["code-developer.md"]), "claude-opus-5-5-high");
+  assert.match(statusLine({ profiles, env: {}, root, tool: "cursor" }), new RegExp(`^configurado \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}\\)$`));
 });
 
 test("--models con --set fuera de la lista avisa; sin --models nada cambia", async () => {
@@ -797,7 +823,9 @@ const picked = (tool, ids) => {
 test("la propuesta da modelos distintos a los dos revisores cuando la herramienta los ofrece", () => {
   const cases = {
     claude: [["opus", "sonnet", "haiku"], "opus", "sonnet"],
-    codex: [["gpt-5.1", "gpt-5.1-codex", "gpt-5.1-mini"], "gpt-5.1-codex", "gpt-5.1"],
+    // Con la misma versión, gana el orden en que la herramienta lista los modelos (RF-02).
+    codex: [["gpt-5.1-codex", "gpt-5.1", "gpt-5.1-mini"], "gpt-5.1-codex", "gpt-5.1"],
+    // Cursor: otra familia de capacidad y la versión más alta (gpt-5 gana a composer-2.5).
     cursor: [["claude-opus-5-5", "gpt-5-high", "composer-2.5"], "claude-opus-5-5", "gpt-5-high"],
     opencode: [["anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5"], "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5"],
   };
@@ -813,11 +841,11 @@ test("con un solo modelo el segundo revisor se queda sin él y la pareja no vale
   const models = picked("claude", ["opus"]);
   assert.equal(models["pr-reviewer"], "opus");
   assert.equal(models["pr-second-reviewer"], null);
-  assert.match(reviewPair(profiles, models).reason, /pr-second-reviewer sin modelo/);
-  const same = reviewPair(profiles, { "pr-reviewer": "opus", "pr-second-reviewer": "opus" });
+  assert.match(reviewPair(profiles, models, "claude").reason, /pr-second-reviewer sin modelo/);
+  const same = reviewPair(profiles, { "pr-reviewer": "opus", "pr-second-reviewer": "opus" }, "claude");
   assert.equal(same.distinct, false);
   assert.match(same.reason, /mismo modelo, opus/);
-  assert.equal(reviewPair(profiles, { "pr-reviewer": "opus", "pr-second-reviewer": "sonnet" }).distinct, true);
+  assert.equal(reviewPair(profiles, { "pr-reviewer": "opus", "pr-second-reviewer": "sonnet" }, "claude").distinct, true);
 });
 
 test("la propuesta del segundo revisor evita el modelo que la persona dio al primero, y avisa si quedan iguales", () => {
@@ -858,7 +886,7 @@ test("dos versiones de un modelo no son dos modelos distintos", () => {
   ];
   for (const [first, second] of same) {
     assert.equal(baseModel(first), baseModel(second), first);
-    const pair = reviewPair(profiles, { "pr-reviewer": first, "pr-second-reviewer": second });
+    const pair = reviewPair(profiles, { "pr-reviewer": first, "pr-second-reviewer": second }, "claude");
     assert.equal(pair.distinct, false, first);
     assert.match(pair.reason, /versiones del mismo modelo/);
   }
@@ -871,9 +899,22 @@ test("la propuesta no da al segundo revisor otra versión del modelo del primero
   const only = picked("cursor", ["composer-2.5", "composer-2.5-fast"]);
   assert.equal(only["pr-reviewer"], "composer-2.5");
   assert.equal(only["pr-second-reviewer"], null);
+  // Dentro de la misma versión, la variante sin sufijo gana a high (RF-02): gpt-5 antes que gpt-5-high.
   const mixed = picked("cursor", ["gpt-5-high", "gpt-5", "composer-2.5"]);
-  assert.equal(mixed["pr-reviewer"], "gpt-5-high");
+  assert.equal(mixed["pr-reviewer"], "gpt-5");
   assert.equal(mixed["pr-second-reviewer"], "composer-2.5");
+  const fixtureModels = picked("cursor", parseCursorModels(cursorOutput).map((m) => m.id));
+  assert.equal(fixtureModels["pr-reviewer"], "grok-4.7-medium");
+  assert.equal(fixtureModels["pr-second-reviewer"], "composer-2.5");
+  const onlyClaude = picked("cursor", ["claude-opus-5-5", "claude-sonnet-5-5"]);
+  assert.equal(onlyClaude["pr-reviewer"], "claude-opus-5-5");
+  assert.equal(onlyClaude["pr-second-reviewer"], null);
+  assert.equal(reviewPair(profiles, { "pr-reviewer": "claude-opus-5-5", "pr-second-reviewer": "claude-sonnet-5-5" }, "cursor").distinct, false);
+  const composerGrok = reviewPair(profiles, { "pr-reviewer": "composer-2.5", "pr-second-reviewer": "grok-4.7-high" }, "cursor");
+  assert.equal(composerGrok.distinct, true);
+  assert.equal(composerGrok.reason, null);
+  assert.equal(reviewPair(profiles, { "pr-reviewer": "grok-4.7-high", "pr-second-reviewer": "cursor-grok-4.6-medium" }, "cursor").distinct, false);
+  assert.match(reviewPair(profiles, { "pr-reviewer": "grok-4.7-high", "pr-second-reviewer": "cursor-grok-4.6-medium" }, "cursor").reason, /misma familia/);
   const detection = { status: "ok", models: ["claude-sonnet-5-5", "claude-sonnet-5-5-thinking", "claude-opus-5-5"].map((id) => ({ id })) };
   const plan = planChoices({ profiles, tool: "claude", detection, saved: { "pr-reviewer": "claude-sonnet-5-5-thinking" }, manual: [] });
   assert.equal(plan.choices["pr-second-reviewer"], "claude-opus-5-5");
@@ -901,6 +942,7 @@ test("el perfil define las bases de transferencia y el proveedor de cada herrami
 test("sin base declarada no se aplica ningún modelo y detect y notes dicen qué falta", async () => {
   const root = fresh();
   const vendor = profiles.tools.cursor.vendor;
+  const escaped = vendor.replace(/[()]/g, "\\$&");
   const [det] = await exec(root, ["detect"]);
   assert.equal(det.transfer.record, null);
   assert.equal(det.transfer.provider, vendor);
@@ -910,7 +952,10 @@ test("sin base declarada no se aplica ningún modelo y detect y notes dicen qué
   const [r] = await exec(root, ["apply"]);
   assert.ok(r.agents.every((a) => a.model === null));
   assert.ok(r.notes.some((n) => n.includes("no se aplica ningún modelo suyo")));
-  assert.match(statusLine({ profiles, env: {}, root }), /^configurado, pero ningún agente lleva modelo .*sin base de transferencia \(RGPD cap\. V\)/);
+  assert.match(
+    statusLine({ profiles, env: {}, root, tool: "cursor" }),
+    new RegExp(`^configurado, pero ningún agente lleva modelo \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}; sin base de transferencia \\(RGPD cap\\. V\\): ${escaped}\\): heredan el del chat hasta declarar la base con /configure-models$`),
+  );
 });
 
 test("--set de un proveedor sin base falla y dice cómo declararla", async () => {
@@ -983,15 +1028,53 @@ test("reset quita los modelos pero conserva las bases declaradas", async () => {
   assert.equal(state.transfers.cursor[profiles.tools.cursor.vendor].basis, "eee");
 });
 
+// Lo guardado antes de que existiera la base de transferencia: modelos de Cursor, uno escrito a mano, sin `transfers`.
+const saveWithoutBasis = (root) =>
+  writeFileSync(
+    join(root, ".git", STATE_FILE),
+    `${JSON.stringify({ version: 1, tools: { cursor: { agents: { "code-tester": "composer-2.5", "legal-advisor": "modelo-a-mano" }, manual: ["legal-advisor"] } } })}\n`,
+  );
+const modelOf = (root, agent) => getModelMd(readFileSync(join(root, ".cursor", "agents", `${agent}.md`), "utf8"));
+
+test("sin base, apply conserva lo guardado y lo aplica al declararla", async () => {
+  const root = fresh();
+  saveWithoutBasis(root);
+  const [r] = await exec(root, ["apply"]);
+  assert.ok(r.agents.every((a) => a.model === null));
+  assert.ok(r.notes.some((n) => n.includes("«composer-2.5» (code-tester) se conserva guardado hasta declarar la base")));
+  const state = stateOf(root);
+  assert.deepEqual(state.tools.cursor.agents, { "code-tester": "composer-2.5", "legal-advisor": "modelo-a-mano" });
+  assert.deepEqual(state.tools.cursor.manual, ["legal-advisor"]);
+  await exec(root, ["apply", "--basis", "eee", "--source", "https://example.invalid/dpa"]);
+  assert.equal(modelOf(root, "code-tester"), "composer-2.5");
+  assert.equal(modelOf(root, "legal-advisor"), "modelo-a-mano");
+});
+
+test("check-status da por al día lo guardado que espera su base", async () => {
+  const root = fresh();
+  saveWithoutBasis(root);
+  await exec(root, ["apply"]);
+  const vendor = profiles.tools.cursor.vendor.replace(/[()]/g, "\\$&");
+  assert.match(
+    statusLine({ profiles, env: {}, root, tool: "cursor" }),
+    new RegExp(`^configurado \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}; sin base de transferencia \\(RGPD cap\\. V\\): ${vendor}\\): ejecuta /configure-models para declararla$`),
+  );
+});
+
 test("status avisa de los proveedores sin base y deja de avisar al declararla", async () => {
   const root = fresh();
   const vendor = profiles.tools.cursor.vendor.replace(/[()]/g, "\\$&");
+  const status = () => statusLine({ profiles, env: {}, root, tool: "cursor" });
   await exec(root, ["apply"]);
-  assert.match(statusLine({ profiles, env: {}, root }), new RegExp(`sin base de transferencia \\(RGPD cap\\. V\\): ${vendor}`));
+  assert.match(
+    status(),
+    new RegExp(`^configurado, pero ningún agente lleva modelo \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}; sin base de transferencia \\(RGPD cap\\. V\\): ${vendor}\\): heredan el del chat hasta declarar la base con /configure-models$`),
+  );
   await exec(root, ["apply", "--basis", "adecuacion", "--source", "https://example.invalid/dpf"]);
-  assert.ok(!statusLine({ profiles, env: {}, root }).includes("sin base de transferencia"));
+  assert.match(status(), new RegExp(`^configurado \\(cursor ${AGENT_COUNT}/${AGENT_COUNT}\\)$`));
+  assert.doesNotMatch(status(), /sin base de transferencia/);
   await exec(root, ["apply", "--basis", "ninguna"]);
-  assert.match(statusLine({ profiles, env: {}, root }), /sin base de transferencia/);
+  assert.match(status(), new RegExp(`sin base de transferencia \\(RGPD cap\\. V\\): ${vendor}`));
 });
 
 test("status lista también un modelo de un proveedor sin base que alguien escribió a mano en el agente", async () => {
@@ -1021,9 +1104,10 @@ test("cada nivel lleva un esfuerzo con motivo y nunca xhigh ni max por defecto",
     // Claude Code acepta sin error un esfuerzo inventado: una errata en el perfil no avisaría.
     assert.ok(["low", "medium", "high"].includes(entry.level), `${tier} lleva «${entry.level}»: por defecto solo low, medium o high`);
   }
-  assert.equal(profiles.efforts.levels.heavy.level, "high");
-  assert.equal(profiles.efforts.levels.standard.level, "medium");
+  assert.equal(profiles.efforts.levels.heavy.level, "medium");
+  assert.equal(profiles.efforts.levels.standard.level, "low");
   assert.equal(profiles.efforts.levels.light.level, "low");
+  assert.equal(profiles.efforts.levels.second.level, "medium");
 });
 
 test("solo Claude Code y Codex declaran dónde va el esfuerzo; las demás dicen por qué no", () => {
@@ -1067,8 +1151,8 @@ test("apply en Claude Code escribe el esfuerzo de cada nivel junto al modelo", a
     assert.equal(effort, profiles.efforts.levels[tier].level);
     assert.equal(getEffort(readAgent(root, "claude", agent), "md"), effort);
   }
-  assert.equal(getEffort(readAgent(root, "claude", "concept-developer"), "md"), "high");
-  assert.equal(getEffort(readAgent(root, "claude", "code-developer"), "md"), "medium");
+  assert.equal(getEffort(readAgent(root, "claude", "concept-developer"), "md"), "medium");
+  assert.equal(getEffort(readAgent(root, "claude", "code-developer"), "md"), "low");
   assert.ok(!r.notes.some((n) => n.startsWith("Sin esfuerzo")));
 });
 
@@ -1077,7 +1161,7 @@ test("apply en Codex escribe model_reasoning_effort, es idempotente y reset lo q
   const original = readAgent(root, "codex", "code-tester");
   await exec(root, ["apply"], allRuns);
   const first = readAgent(root, "codex", "code-tester");
-  assert.equal(getEffort(first, "toml"), "medium");
+  assert.equal(getEffort(first, "toml"), "low");
   await exec(root, ["apply"], allRuns);
   assert.equal(readAgent(root, "codex", "code-tester"), first);
   await exec(root, ["reset"], allRuns);
@@ -1104,7 +1188,7 @@ test("detect enseña el esfuerzo y su motivo por agente y dónde lo acepta cada 
   const [d] = await exec(root, ["detect"], allRuns);
   assert.deepEqual(d.effort, { supported: true, key: "effort" });
   const dev = d.proposal.find((p) => p.agent === "concept-developer");
-  assert.equal(dev.effort, "high");
+  assert.equal(dev.effort, "medium");
   assert.equal(dev.effortWhy, profiles.efforts.levels.heavy.why);
   const cursor = project();
   const [c] = await exec(cursor, ["detect"]);
@@ -1116,10 +1200,10 @@ test("detect enseña el esfuerzo y su motivo por agente y dónde lo acepta cada 
 test("cambiar el esfuerzo de un nivel en el perfil cambia la propuesta sin tocar el script", async () => {
   const root = projectFor("claude");
   const changed = structuredClone(profiles);
-  changed.efforts.levels.standard.level = "low";
+  changed.efforts.levels.standard.level = "high";
   const [r] = JSON.parse(await run(["detect", "--root", root], { run: allRuns, profiles: changed }));
-  assert.equal(r.proposal.find((p) => p.agent === "code-developer").effort, "low");
-  assert.equal(r.proposal.find((p) => p.agent === "concept-developer").effort, "high");
+  assert.equal(r.proposal.find((p) => p.agent === "code-developer").effort, "high");
+  assert.equal(r.proposal.find((p) => p.agent === "concept-developer").effort, "medium");
 });
 
 // --- El modelo del orquestador (skill delivery-workflow) ---
@@ -1147,10 +1231,10 @@ test("apply en Claude Code pone un modelo rápido y esfuerzo bajo al orquestador
   const original = readFileSync(file, "utf8");
   const [r] = await exec(root, ["apply"], allRuns);
   assert.deepEqual(r.skills.map(({ skill, model, effort, result }) => ({ skill, model, effort, result })), [
-    { skill: "delivery-workflow", model: "sonnet", effort: "low", result: "cambiado" },
+    { skill: "delivery-workflow", model: "haiku", effort: "low", result: "cambiado" },
   ]);
   const text = readFileSync(file, "utf8");
-  assert.equal(getModelMd(text), "sonnet");
+  assert.equal(getModelMd(text), "haiku");
   assert.equal(getEffortMd(text), "low");
   assert.ok(text.endsWith("# Skill\nmodel: no es del frontmatter\n"), "el cuerpo no cambia");
   const [again] = await exec(root, ["apply"], allRuns);
@@ -1164,7 +1248,7 @@ test("detect enseña el modelo y el esfuerzo propuestos para el orquestador", as
   const root = projectFor("claude");
   orchestratorSkill(root);
   const [d] = await exec(root, ["detect", "--target", "claude"], allRuns);
-  assert.deepEqual(d.skills.map(({ skill, model, effort }) => ({ skill, model, effort })), [{ skill: "delivery-workflow", model: "sonnet", effort: "low" }]);
+  assert.deepEqual(d.skills.map(({ skill, model, effort }) => ({ skill, model, effort })), [{ skill: "delivery-workflow", model: "haiku", effort: "low" }]);
   assert.ok(d.skills[0].why);
 });
 
@@ -1195,7 +1279,8 @@ test("las herramientas sin skillsDir proponen el modelo del orquestador para ele
   const [d] = await exec(root, ["detect", "--target", "cursor"], allRuns);
   assert.equal(d.skills[0].where, "chat");
   assert.ok(d.skills[0].model, "hay propuesta");
-  assert.ok(d.notes.some((n) => n.includes("ese agente también lo usará")), "avisa del agente sin modelo");
+  assert.ok(d.proposal.every((p) => p.model !== null), "todos los agentes llevan modelo");
+  assert.ok(!d.notes.some((n) => n.includes("ese agente también lo usará")));
   assert.equal(d.skills[0].source, "propuesta");
   const [r] = await exec(root, ["apply"], allRuns);
   assert.equal(r.skills[0].result, "en el chat");
@@ -1228,8 +1313,265 @@ test("detect marca el modelo del orquestador como propuesta mientras la persona 
 });
 
 test("configure-models enseña el orquestador en la tabla y pregunta antes de fijarlo", () => {
-  const skill = readFileSync(new URL("../.apm/skills/configure-models/SKILL.md", import.meta.url).pathname, "utf8");
+  const skill = readFileSync(fileURLToPath(new URL("../.apm/skills/configure-models/SKILL.md", import.meta.url)), "utf8");
   assert.match(skill, /añade una última fila «orquestador»/);
   assert.match(skill, /nombre del agente o «orquestador» para cambiarlo/);
   assert.match(skill, /--set delivery-workflow=MODELO` o `=inherit`/);
+});
+
+// --- Regla general por nombre, clave de excluidos, segunda opinión, orquestador y proveedor local ---
+
+import {
+  classifyModel,
+  isExcluded,
+  variantRank,
+  tokensOf,
+  PROFILES_PATH,
+} from "../.apm/skills/configure-models/scripts/configure-models.mjs";
+
+const withProfile = (change) => {
+  const copy = structuredClone(profiles);
+  change(copy);
+  return copy;
+};
+const excludeModels = (...models) => withProfile((p) => {
+  p.excluded.models = models;
+});
+const detectionOf = (ids) => ({ status: "ok", models: ids.map((id) => ({ id })) });
+const planFor = (tool, ids, extra = {}) => planChoices({ profiles, tool, detection: detectionOf(ids), saved: null, ...extra });
+const CURSOR_IDS = parseCursorModels(cursorOutput).map((m) => m.id);
+
+test("el perfil no tiene patrones por herramienta y trae las señales y la clave de excluidos vacía", () => {
+  for (const [name, tool] of Object.entries(profiles.tools)) assert.equal(tool.patterns, undefined, `${name} conserva patrones`);
+  assert.deepEqual(profiles.excluded.models, []);
+  assert.deepEqual(profiles.classify.light.tokens, ["flash", "mini", "haiku", "lite", "nano", "fast"]);
+  assert.deepEqual(profiles.classify.lowEffortSuffix.tokens, ["low"]);
+  assert.ok(profiles.classify.notChat.tokens.includes("embed"));
+});
+
+test("las señales de velocidad y el esfuerzo bajo en el nombre llevan al nivel ligero; la versión, a capacidad", () => {
+  for (const id of ["gpt-5-mini", "gemini-3-flash", "gpt-5-nano", "llama-lite", "claude-haiku-5-5", "grok-4.7-low", "gpt-5-fast", "composer-2.5-fast"]) {
+    assert.equal(classifyModel(profiles, "cursor", id), "light", id);
+  }
+  for (const id of ["gemini-3-pro", "gpt-5", "grok-4.7-high", "composer-2.5"]) {
+    assert.equal(classifyModel(profiles, "cursor", id), "capable", id);
+  }
+});
+
+test("la señal se compara por token entero: gemini no lleva mini", () => {
+  assert.deepEqual(tokensOf("gemini-3-pro"), ["gemini", "3", "pro"]);
+  assert.equal(classifyModel(profiles, "cursor", "gemini-3-pro"), "capable");
+});
+
+test("la variante de esfuerzo más baja va primero: fast y low, medium, sin sufijo, high, xhigh y max", () => {
+  const order = ["grok-4.7-fast", "grok-4.7-low", "grok-4.7-medium", "grok-4.7", "grok-4.7-high", "grok-4.7-xhigh", "grok-4.7-max"];
+  const ranks = order.map(variantRank);
+  assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b));
+  assert.ok(variantRank("grok-4.7-fast") === variantRank("grok-4.7-low"));
+});
+
+test("escenario 1: un modelo nuevo con señal de velocidad entra en el nivel ligero y el perfil no cambia", async () => {
+  const root = project();
+  const before = readFileSync(PROFILES_PATH, "utf8");
+  const listing = "Available models\n\ncomposer-2.5 - Composer 2.5\ngemini-3-flash - Gemini 3 Flash\n";
+  const [d] = await exec(root, ["detect"], fake({ "cursor-agent --list-models": { status: "ok", stdout: listing } }));
+  assert.equal(d.skills.find((s) => s.skill === "delivery-workflow").model, "gemini-3-flash");
+  assert.equal(readFileSync(PROFILES_PATH, "utf8"), before, "el perfil instalado no se edita");
+});
+
+test("escenario 2: un modelo sin señal ni versión no se propone, los agentes heredan y las notas lo dicen", () => {
+  const mixed = planFor("cursor", ["acme-assistant", "composer-2.5"]);
+  assert.ok(!Object.values(mixed.choices).includes("acme-assistant"));
+  assert.ok(mixed.notes.some((n) => n.includes("«acme-assistant» no encaja en ningún nivel: no se propone")));
+  assert.ok(mixed.notes.some((n) => n.includes("Ningún modelo encaja en el nivel «light»")));
+  const alone = planFor("cursor", ["acme-assistant"]);
+  assert.ok(Object.values(alone.choices).every((m) => m === null));
+  assert.ok(alone.notes.some((n) => n.includes("Ningún agente lleva modelo")));
+});
+
+test("escenario 3: un modelo excluido no sale en ningún nivel ni como orquestador, aunque su proveedor tenga base", () => {
+  const p = excludeModels("grok-4.7-medium");
+  const { choices, skills } = planFor("cursor", CURSOR_IDS, { profiles: p });
+  assert.ok(!Object.values(choices).includes("grok-4.7-medium"));
+  assert.equal(choices["concept-developer"], "grok-4.7-high", "el pesado pasa a la siguiente variante");
+  assert.ok(!Object.values(skills).some((s) => s.chosen === "grok-4.7-medium"));
+});
+
+test("escenario 3: --set con un modelo excluido falla diciendo por qué y no escribe nada", async () => {
+  const root = project();
+  const original = snapshot(root);
+  const p = excludeModels("grok-4.7-medium");
+  await assert.rejects(run(["apply", "--set", "concept-tester=grok-4.7-medium", "--root", root], { run: withModels, profiles: p }), /excluidos/);
+  assert.deepEqual(snapshot(root), original);
+});
+
+test("escenario 3: apply con la clave de excluidos no escribe el modelo en ningún agente", async () => {
+  const root = project();
+  const p = excludeModels("grok-4.7-medium");
+  await run(["apply", "--root", root], { run: withModels, profiles: p });
+  const written = Object.values(snapshot(root)).map((text) => getModelMd(text));
+  assert.ok(!written.includes("grok-4.7-medium"));
+  assert.ok(written.some((m) => m !== null), "los demás modelos sí se escriben");
+});
+
+test("CB-03: un excluido guardado de una elección anterior se sustituye en el siguiente apply y la salida lo dice", async () => {
+  const root = project();
+  await exec(root, ["apply", "--set", "concept-tester=grok-4.7-medium"]);
+  const p = excludeModels("grok-4.7-medium");
+  const [r] = JSON.parse(await run(["apply", "--root", root], { run: withModels, profiles: p }));
+  const pr = r.agents.find((a) => a.agent === "concept-tester");
+  assert.notEqual(pr.model, "grok-4.7-medium");
+  assert.equal(pr.source, "reemplazado");
+  assert.ok(r.notes.some((n) => n.includes("modelos excluidos") && n.includes("grok-4.7-medium")));
+});
+
+test("RF-03: isExcluded admite ids exactos y «proveedor/*»; la lista por defecto no excluye nada", () => {
+  const p = excludeModels("anthropic/*", "openai/gpt-5.1");
+  assert.equal(isExcluded(p, "anthropic/claude-opus-5-5"), true);
+  assert.equal(isExcluded(p, "openai/gpt-5.1"), true);
+  assert.equal(isExcluded(p, "openai/gpt-5.1-codex"), false);
+  assert.equal(isExcluded(profiles, "anthropic/claude-opus-5-5"), false);
+});
+
+test("RF-03: un excluido no se propone como orquestador ni como revisor en opencode", () => {
+  const ids = ["anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5", "openai/gpt-5.1"];
+  const p = excludeModels("anthropic/claude-haiku-5-5");
+  const { skills, choices } = planFor("opencode", ids, { profiles: p });
+  assert.equal(skills["delivery-workflow"].chosen, null, "sin ligero disponible, el orquestador hereda");
+  assert.ok(!Object.values(choices).includes("anthropic/claude-haiku-5-5"));
+});
+
+test("CB-02: si todos los modelos están excluidos, todos heredan el del chat y las notas lo dicen", () => {
+  const { choices, notes } = planFor("cursor", CURSOR_IDS, { profiles: excludeModels(...CURSOR_IDS) });
+  assert.ok(Object.values(choices).every((m) => m === null));
+  assert.ok(notes.some((n) => n.includes("Ningún agente lleva modelo")));
+});
+
+test("CB-01: una lista vacía o una detección fallida dan estado desconocido y los agentes heredan el del chat", () => {
+  for (const detection of [{ status: "unknown", models: [], reason: "no está instalado" }, { status: "ok", models: [] }]) {
+    const { choices, notes } = planChoices({ profiles, tool: "cursor", detection, saved: null });
+    assert.ok(Object.values(choices).every((m) => m === null));
+    assert.ok(notes.some((n) => n.includes("Ningún agente lleva modelo") || n.includes("No se pudo leer")));
+  }
+});
+
+test("CB-04: las fechas y los parámetros entre corchetes no hacen de dos versiones dos modelos", () => {
+  assert.deepEqual(tokensOf("claude-opus-5-5[context=1m]"), ["claude", "opus", "5", "5"]);
+  assert.equal(classifyModel(profiles, "claude", "claude-sonnet-5-5-20260101"), "capable");
+  assert.equal(classifyModel(profiles, "claude", "claude-sonnet-5-5-20260101[effort=high]"), "capable");
+});
+
+test("CB-05: un uso que no es chat con número de versión no entra en ningún nivel", () => {
+  for (const id of ["text-embedding-3-large", "whisper-1", "gpt-image-1", "gpt-4o-audio-preview", "omni-moderation-2024-09-26", "gpt-realtime-1", "tts-1", "gpt-4o-transcribe"]) {
+    assert.equal(classifyModel(profiles, "cursor", id), null, id);
+  }
+});
+
+test("CB-06: opus, sonnet y haiku entran por alias en Claude Code; ningún otro nombre sin versión entra", () => {
+  assert.equal(classifyModel(profiles, "claude", "opus"), "capable");
+  assert.equal(classifyModel(profiles, "claude", "sonnet"), "capable");
+  assert.equal(classifyModel(profiles, "claude", "haiku"), "light");
+  assert.equal(classifyModel(profiles, "cursor", "opus"), null);
+  assert.equal(classifyModel(profiles, "cursor", "composer"), null);
+  assert.equal(classifyModel(profiles, "cursor", "auto"), null);
+});
+
+test("escenario 4: la segunda opinión recibe un proveedor distinto del de pr-reviewer", () => {
+  const { choices, notes } = planFor("opencode", ["anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "openai/gpt-5.1"]);
+  assert.ok(choices["pr-reviewer"].startsWith("anthropic/"));
+  assert.equal(choices["pr-second-reviewer"], "openai/gpt-5.1");
+  assert.equal(reviewPair(profiles, choices, "opencode").distinct, true);
+  assert.ok(notes.every((n) => !n.includes("mismo proveedor")));
+});
+
+test("escenario 5: con un solo proveedor, la segunda opinión usa otro modelo del mismo proveedor y avisa", () => {
+  const { choices, notes } = planFor("claude", ["opus", "sonnet", "haiku"]);
+  assert.equal(choices["pr-reviewer"], "opus");
+  assert.equal(choices["pr-second-reviewer"], "sonnet");
+  assert.ok(notes.some((n) => n.includes("modelo distinto del mismo proveedor") && n.includes("sonnet")));
+});
+
+test("escenario 6: el orquestador propone el nivel ligero en las cuatro herramientas; solo Claude Code lo escribe en la skill", () => {
+  const cases = {
+    opencode: [["anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5", "openai/gpt-5.1"], "anthropic/claude-haiku-5-5", "chat"],
+    cursor: [["grok-4.7-high", "grok-4.7-low", "composer-2.5"], "grok-4.7-low", "chat"],
+    claude: [["opus", "sonnet", "haiku"], "haiku", "skill"],
+    codex: [["gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1"], "gpt-5.1-codex-mini", "chat"],
+  };
+  for (const [tool, [ids, light, where]] of Object.entries(cases)) {
+    const skill = planFor(tool, ids).skills["delivery-workflow"];
+    assert.equal(skill.chosen, light, tool);
+    assert.equal(skill.where, where, tool);
+  }
+});
+
+test("escenario 7: un proveedor local con base eee entra por la misma regla, sin prioridad sobre los remotos", () => {
+  const ids = ["ollama/llama-4-70b", "anthropic/claude-opus-5-5"];
+  const transfers = { ollama: BASIS, anthropic: BASIS };
+  const { choices } = planFor("opencode", ids, { transfers });
+  assert.equal(choices["concept-developer"], "anthropic/claude-opus-5-5", "gana la versión más alta, no el local");
+  assert.ok(Object.values(choices).includes("ollama/llama-4-70b"), "el local también entra");
+});
+
+test("escenario 7: con los remotos excluidos, todas las propuestas salen del local", () => {
+  const ids = ["ollama/llama-4-70b", "anthropic/claude-opus-5-5", "openai/gpt-5.1"];
+  const transfers = { ollama: BASIS, anthropic: BASIS, openai: BASIS };
+  const { choices } = planFor("opencode", ids, { transfers, profiles: excludeModels("anthropic/*", "openai/*") });
+  const picked = Object.values(choices).filter((m) => m !== null);
+  assert.ok(picked.length > 0);
+  assert.ok(picked.every((m) => m.startsWith("ollama/")));
+});
+
+test("un proveedor local sin base declarada no recibe texto", () => {
+  const { choices } = planFor("opencode", ["ollama/llama-4-70b", "anthropic/claude-opus-5-5"], { transfers: { anthropic: BASIS } });
+  assert.ok(Object.values(choices).every((m) => m === null || !m.startsWith("ollama/")));
+});
+
+test("escenario 8: el esfuerzo por defecto es medium en pesado y segunda opinión, low en estándar y ligero", () => {
+  const levels = Object.fromEntries(Object.entries(profiles.efforts.levels).map(([tier, entry]) => [tier, entry.level]));
+  assert.deepEqual(levels, { heavy: "medium", standard: "low", light: "low", second: "medium" });
+});
+
+// --- Ronda 3: orquestador guardado excluido y nota de base faltante en un nivel vacío ---
+
+test("CB-03 y RF-03: un orquestador guardado excluido se sustituye por la propuesta y la nota lo dice", () => {
+  const p = excludeModels("grok-4.7-low");
+  const proposed = planFor("cursor", CURSOR_IDS, { profiles: p }).skills["delivery-workflow"].chosen;
+  assert.notEqual(proposed, "grok-4.7-low");
+  assert.ok(proposed, "la propuesta del orquestador no queda vacía");
+  const { skills, notes } = planFor("cursor", CURSOR_IDS, { profiles: p, savedSkills: { "delivery-workflow": "grok-4.7-low" } });
+  assert.equal(skills["delivery-workflow"].chosen, proposed, "se usa la propuesta, no lo guardado");
+  assert.equal(skills["delivery-workflow"].source, "reemplazado");
+  assert.ok(!Object.values(skills).some((s) => s.chosen === "grok-4.7-low"));
+  assert.ok(notes.some((n) => n.includes("grok-4.7-low") && n.includes("modelos excluidos") && n.includes(proposed)));
+});
+
+test("CB-03 y RF-03: un orquestador guardado excluido en apply se sustituye en el siguiente apply y la salida lo dice", async () => {
+  const root = project();
+  await exec(root, ["apply", "--set", "delivery-workflow=grok-4.7-low"]);
+  const p = excludeModels("grok-4.7-low");
+  const [r] = JSON.parse(await run(["apply", "--root", root], { run: withModels, profiles: p }));
+  assert.ok(r.notes.some((n) => n.includes("grok-4.7-low") && n.includes("modelos excluidos")));
+  const [again] = JSON.parse(await run(["apply", "--root", root], { run: withModels, profiles: p }));
+  assert.ok(!again.notes.some((n) => n.includes("grok-4.7-low") && n.includes("modelos excluidos")), "ya sustituido: la segunda vez no repite la nota");
+});
+
+test("RF-04: un nivel vacío por falta de base de transferencia dice «Falta la base de transferencia» y no «Ningún modelo encaja»", () => {
+  const vendor = profiles.tools.cursor.vendor;
+  const { notes } = planChoicesRaw({ profiles, tool: "cursor", detection: detectionOf(CURSOR_IDS), saved: null, transfers: {} });
+  assert.ok(notes.some((n) => n.includes("Falta la base de transferencia") && n.includes(`para el nivel «light»`) && n.includes(vendor)));
+  assert.ok(!notes.some((n) => n.includes("Ningún modelo encaja en el nivel")));
+});
+
+test("RF-04: la nota de modelo sin encaje queda para el modelo que no clasifica, no para un nivel sin base", () => {
+  const { notes } = planChoicesRaw({ profiles, tool: "cursor", detection: detectionOf(["acme-assistant"]), saved: null, transfers: {} });
+  assert.ok(notes.some((n) => n.includes("«acme-assistant» no encaja en ningún nivel: no se propone")));
+  assert.ok(notes.some((n) => n.includes("Ningún modelo encaja en el nivel «light»")), "el nivel vacío sin base pendiente sí dice que no encaja");
+  assert.ok(!notes.some((n) => n.includes("Falta la base de transferencia") && n.includes("para el nivel")), "sin modelo con base pendiente no hay nota de base por nivel");
+});
+
+test("RF-04: un nivel sin modelos que encajen y sin base distinta dice «Ningún modelo encaja», no «Falta la base»", () => {
+  const { notes } = planChoices({ profiles, tool: "cursor", detection: detectionOf(["acme-assistant"]), saved: null });
+  assert.ok(notes.some((n) => n.includes("Ningún modelo encaja en el nivel «light»")));
+  assert.ok(!notes.some((n) => n.includes("Falta la base de transferencia") && n.includes("para el nivel")));
 });

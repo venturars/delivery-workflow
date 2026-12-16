@@ -130,7 +130,10 @@ ${extra}Lo que hay.
 
 ## Comandos
 
-\`npm test\`
+- Lint: no hay
+- Formato: no hay
+- Tests: \`npm test\`
+- Instalar: no hay
 
 ## Cómo se trabaja
 
@@ -707,4 +710,15 @@ test("un acento grave suelto en dos secciones no oculta las que hay entre ellas 
     .replace("Gestionar tareas.", "Gestionar ` tareas.")
     .replace("Sin dependencias nuevas.", "Sin ` dependencias nuevas.");
   assert.equal(write(root, "constitution", text).result, "creado");
+});
+
+test("la plantilla y la entrevista traen las cuatro líneas fijas de Comandos", () => {
+  // Escenario 9: la plantilla lleva las cuatro líneas y la entrevista las pregunta y las escribe con ese formato.
+  const dir = join(import.meta.dirname, "..", ".apm", "skills", "setup-constitution");
+  const agentsTpl = readFileSync(join(dir, "assets/AGENTS.template.md"), "utf8");
+  assert.match(agentsTpl, /## Comandos\n\n(?:<!--[^>]*-->\n\n)?- Lint: no hay\n- Formato: no hay\n- Tests: no hay\n- Instalar: no hay\n/);
+  const skill = readFileSync(join(dir, "SKILL.md"), "utf8");
+  assert.match(skill, /las cuatro líneas fijas `- Lint:`, `- Formato:`, `- Tests:` e `- Instalar:`/);
+  assert.match(skill, /Los comandos que se preguntan son cuatro y van en líneas fijas de `## Comandos`: `- Lint:`, `- Formato:` \(en modo comprobación: el comando que no reescribe ficheros\), `- Tests:` e `- Instalar:`; cada una se escribe con el comando que la persona confirma o `no hay`/);
+  assert.match(skill, /El de fronteras no se pregunta aquí: sigue en `- Comando:` de `docs\/ARCHITECTURE\.md`/);
 });

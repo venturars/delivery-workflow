@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import PurePosixPath
 
-CORE_FIELDS = ("package", "version", "ecosystem", "doc_type", "source", "heading_path", "text", "has_code", "deprecated")
+CORE_FIELDS = ("package", "version", "ecosystem", "doc_type", "source", "lines", "heading_path", "text", "has_code", "deprecated")
 
 EXTRA_FIELDS: dict[str, tuple[str, ...]] = {
     "sphinx": ("module", "symbols", "added_in", "changed_in"),

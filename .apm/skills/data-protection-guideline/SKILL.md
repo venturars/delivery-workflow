@@ -16,7 +16,7 @@ description: "Guía de RGPD y LOPDGDD para spec, docs y código: se activa con `
 - **Cuándo actuar:** `concept-developer` al escribir la spec; `concept-tester` al comprobar la spec y la documentación del bloque; `legal-advisor` como primera fuente de las consultas legales. `code-tester` y `code-developer` no la precargan: siguen los requisitos de la spec.
 - **Activación:** Solo si `docs/CONSTITUTION.md` del proyecto tiene la sección `## Datos personales`. La plantilla de esa sección está en `<carpeta de esta skill>/assets/datos-personales.md`.
 - **Qué leer:** Este `SKILL.md` y `assets/checklist.md`. El fichero de un artículo se abre solo cuando un ítem que aplica a la tarea lo cita y necesitas su texto para el reporte. No leas la carpeta `assets/` entera ni todos los artículos.
-- **Límites:** La guía no añade condiciones de parada. El ciclo sigue parando solo por un hueco, un secreto o el fallo de la ronda 9 o de su cierre. Nunca deduce el rol en el tratamiento: lo escribe la persona responsable del proyecto.
+- **Límites:** La guía no añade condiciones de parada. El ciclo sigue parando solo por un hueco, un secreto o el fallo de la ronda 7 o de su cierre. Nunca deduce el rol en el tratamiento: lo escribe la persona responsable del proyecto.
 
 La carpeta de esta skill es la que contiene este `SKILL.md`. Rutas por herramienta: `delivery-workflow/references/tool-paths.md`.
 

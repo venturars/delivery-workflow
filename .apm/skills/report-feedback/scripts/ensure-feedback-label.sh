@@ -8,7 +8,7 @@ set -euo pipefail
 repo="${1:-venturars/delivery-workflow}"
 label=feedback
 color=5319e7
-description="Feedback del paquete desde Langfuse local"
+description="Feedback del paquete desde Phoenix local"
 
 source "$(dirname "${BASH_SOURCE[0]}")/../../manage-issue/scripts/gh.sh"
 load_github_token || exit 3

@@ -10,7 +10,12 @@ Objetivo, alcance y principios: [docs/CONSTITUTION.md](docs/CONSTITUTION.md).
 
 ## Comandos
 
-<!-- Instalar, probar, lint, formato y arranque: los que la persona ha confirmado. -->
+<!-- Las cuatro líneas se quedan: cada una con el comando que la persona confirmó o «no hay», tal cual o entre comillas invertidas. La de Formato, en modo comprobación: el que no reescribe ficheros. El comando de fronteras no va aquí: vive en «- Comando:» de docs/ARCHITECTURE.md. -->
+
+- Lint: no hay
+- Formato: no hay
+- Tests: no hay
+- Instalar: no hay
 
 ## Cómo se trabaja
 

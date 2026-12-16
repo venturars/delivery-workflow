@@ -1,0 +1,6 @@
+name: delivery-workflow-rules-guard-claude
+version: "0.0.0"
+description: Hooks de Claude Code que rechazan las llamadas que rompen las reglas del flujo de delivery-workflow. Lo instala delivery-workflow como dependencia y solo llega a claude. La fuente del script es este mismo paquete.
+author: Ventura Rodríguez
+repository: https://github.com/venturars/delivery-workflow
+targets: [claude]

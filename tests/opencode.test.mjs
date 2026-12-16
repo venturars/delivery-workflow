@@ -306,7 +306,10 @@ test("apply sin modelos queda anotado en opencode, con el proveedor elegido", as
 test("en las demás herramientas, apply sin modelos sigue sin anotar nada", async () => {
   const p = project(["cursor"]);
   await cli(p, ["apply"], models("", "missing"));
-  assert.equal(statusLine({ profiles, env: {}, root: p.base }), "sin configurar (ejecuta /configure-models)");
+  assert.equal(
+    statusLine({ profiles, env: {}, root: p.base, tool: "opencode" }),
+    `sin configurar (no hay carpeta de agentes de ${profiles.tools.opencode.name}; ejecuta apm install --target opencode)`,
+  );
 });
 
 test("status pide configure-models mientras un agente de opencode lleve skills", async () => {

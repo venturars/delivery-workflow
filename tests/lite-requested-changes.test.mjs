@@ -42,5 +42,6 @@ test("spec_corta_sigue_el_ciclo_lite_con_revision", () => {
   assert.match(step(text, 3), /Con spec corta, sigue los pasos 2 a 4 de «Ciclo lite» con `--revision`/);
   assert.match(step(text, 3), /si falla o crece, `concept-developer` publica la spec completa/);
   assert.match(step(text, 3), /Con spec completa, ejecuta el ciclo completo con `--revision`/);
-  assert.match(step(text, 5), /La spec corta no tiene esa task: pide la revisión sin marcar ninguna/);
+  assert.match(step(text, 5), /marca con `--revision` la segunda task de la fase Pull request/);
+  assert.doesNotMatch(step(text, 5), /La spec corta no tiene esa task/, "la spec corta también tiene la task de pedir la revisión");
 });

@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   versionFromRange,
   parsePackageLock,
@@ -19,6 +21,9 @@ import {
   unregisterServer,
   ensureRagDir,
   indexState,
+  MAX_DOC_BYTES,
+  projectDocFiles,
+  projectVersion,
   checkRequirements,
   parseArgs,
   run,
@@ -27,6 +32,8 @@ import {
   precedenceBlock,
   PRECEDENCE_START,
   PRECEDENCE_END,
+  reindex,
+  projectSummary,
 } from "../.apm/skills/setup-docs-rag/scripts/setup-docs-rag.mjs";
 
 function project(tools = ["claude"]) {
@@ -40,6 +47,17 @@ const write = (root, file, text) => {
 };
 const homeOf = (root) => join(root, "_home");
 const readHome = (root, file) => readFileSync(join(homeOf(root), file), "utf8");
+// La huella por fichero que guarda el indexador: el texto con los CRLF ya normalizados.
+const digest = (text) => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
+// uv doble en el PATH: anota la llamada (runIndexer lanza `uv run … docs_rag.indexer`) y responde JSON.
+const fakeUv = (dir) => {
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, "uv.log");
+  writeFileSync(join(dir, "uv"), `#!/bin/sh\necho "$*" >>${JSON.stringify(log)}\necho '{"packages":{"project:x":{"status":"indexed","chunks":2}}}'\n`);
+  chmodSync(join(dir, "uv"), 0o755);
+  return { log };
+};
+const okProbes = { run: async () => ({ ok: true, out: "NAME ID\nnomic-embed-text:latest x" }), fetchImpl: async () => ({ ok: true }) };
 
 test("versionFromRange toma la primera versión y dice si es exacta", () => {
   assert.deepEqual(versionFromRange("^19.0.0"), { version: "19.0.0", exact: false });
@@ -138,11 +156,54 @@ test("un lockfile roto avisa y usa el rango", () => {
   assert.ok(inv.warnings.some((a) => a.includes("package-lock.json no se ha podido leer")));
 });
 
+test("detect lista el paquete del proyecto y excluye .env, AGENTS.md, .claude y apm_modules", () => {
+  const root = project();
+  write(root, "README.md", "# Demo\n");
+  write(root, "docs/guia.md", "# Guía\n");
+  write(root, "docs/sub/api.mdx", "# API\n");
+  write(root, "docs/viejo.rst", "Viejo\n");
+  // Excluidos: secretos, reglas de agente, lo que deja apm install, el índice y lo que pasa de 512 KB.
+  write(root, ".env", "TOKEN=1\n");
+  write(root, ".env.local", "X=1\n");
+  write(root, "AGENTS.md", "# Reglas\n");
+  write(root, "CLAUDE.md", "# Reglas\n");
+  write(root, ".claude/agents/x.md", "x\n");
+  write(root, "apm_modules/pkg/docs/d.md", "d\n");
+  write(root, ".docs-rag/cache.md", "cache\n");
+  write(root, "docs/AGENTS.md", "# Reglas\n");
+  write(root, "docs/.env.dev", "X=1\n");
+  write(root, "docs/big.md", "x".repeat(MAX_DOC_BYTES + 1));
+  write(root, "docs/nota.txt", "nota\n");
+  const files = ["README.md", "docs/guia.md", "docs/sub/api.mdx", "docs/viejo.rst"];
+  assert.deepEqual(projectDocFiles(root), files);
+  assert.deepEqual(buildInventory({ root }).project, { package: basename(root), ecosystem: "project", files });
+  // Sin README ni ficheros válidos en docs/, el paquete no aparece (CB-02); --no-project tampoco lo lista.
+  const vacio = project();
+  write(vacio, ".env", "X=1\n");
+  assert.equal("project" in buildInventory({ root: vacio }), false);
+  assert.equal("project" in buildInventory({ root, withProject: false }), false);
+});
+
 test("buildRequest limita a las librerías confirmadas y quita runtimes si se pide", () => {
   const inv = { dependencies: [{ package: "react", ecosystem: "npm", version: "19.1.0" }, { package: "vue", ecosystem: "npm", version: "3.0.0" }, { package: "x", ecosystem: "npm", version: null }], runtimes: [{ package: "node", ecosystem: "runtime", version: "20", runtime: true }] };
   assert.deepEqual(buildRequest(inv).packages.map((p) => p.package), ["node", "react", "vue"]);
   assert.deepEqual(buildRequest(inv, { libs: ["react"], withRuntimes: false }).packages.map((p) => p.package), ["react"]);
   assert.deepEqual(Object.keys(buildRequest(inv).packages[1]), ["package", "ecosystem", "version", "origin", "source", "runtime"]);
+});
+
+test("buildRequest incluye el paquete del proyecto y --no-project lo quita", () => {
+  const root = project();
+  write(root, "README.md", "# Demo\n");
+  write(root, "docs/uno.md", "# Uno\n");
+  const inv = buildInventory({ root });
+  const packages = buildRequest(inv, { root }).packages;
+  assert.deepEqual(packages, [{ ...inv.project, version: projectVersion(root, inv.project.files), runtime: false }]);
+  // --libs limita las dependencias, no el proyecto (CB-05); --no-project lo omite y lo indexado queda en delete.
+  assert.ok(buildRequest(inv, { libs: ["react"], root }).packages.some((p) => p.ecosystem === "project"));
+  assert.deepEqual(buildRequest(inv, { withProject: false, root }).packages, []);
+  // La version del paquete es la huella del contenido: edita un fichero y cambia.
+  write(root, "docs/uno.md", "# Uno editado\n");
+  assert.notEqual(projectVersion(root, inv.project.files), packages[0].version);
 });
 
 test("registerServer pone docs-rag en la config del proyecto con rutas relativas y no toca lo demás", () => {
@@ -243,6 +304,20 @@ test("precedenceBlock usa delimitadores propios, distintos de los del bloque de 
   assert.ok(!precedenceBlock().includes("delivery-workflow:context7"));
 });
 
+test("el bloque de precedencia trae la regla del proyecto y conserva el de librerías", () => {
+  const block = precedenceBlock();
+  assert.ok(block.includes("project:"), "la regla nombra el paquete del proyecto");
+  assert.ok(block.includes("query_docs") && block.includes("lines"), "consulta el RAG y manda leer el rango que devuelve");
+  const root = project(["claude"]);
+  // El bloque de librerías «Context7», de otra skill: se conserva junto a la regla nueva.
+  writeFileSync(join(root, "CLAUDE.md"), "# Proyecto\n\n<!-- delivery-workflow:context7 -->\n\n## Context7\n\n- zod\n\n<!-- /delivery-workflow:context7 -->\n");
+  const [out] = registerTools({ root, tools: ["claude"] });
+  const md = readFileSync(join(root, "CLAUDE.md"), "utf8");
+  assert.equal(out.rule.result, "changed");
+  assert.ok(md.includes("<!-- delivery-workflow:context7 -->") && md.includes("<!-- /delivery-workflow:context7 -->"), "el bloque de librerías se conserva");
+  assert.ok(md.includes("project:"), "la regla nueva del paquete del proyecto queda escrita");
+});
+
 test("ensureRagDir crea .docs-rag/.gitignore con * y es idempotente", () => {
   const root = project();
   ensureRagDir(root);
@@ -262,6 +337,22 @@ test("indexState resume inventory.json y detecta el formato anterior", () => {
   assert.equal(s.indexed, 1);
   assert.equal(s.chunks, 10);
   assert.deepEqual(s.no_docs, [{ package: "rust", reason: "no hay" }]);
+});
+
+test("un fichero con CRLF indexado y sin tocar no cuenta como cambiado", () => {
+  const root = project();
+  const text = "# Guía\r\n\r\nTexto de prueba.\r\n";
+  write(root, "README.md", text);
+  const lf = text.replace(/\r\n/g, "\n");
+  const digest = createHash("sha256").update(lf).digest("hex"); // lo que guarda el indexador de Python
+  write(root, ".docs-rag/inventory.json", { collection: "docs_v2_x", updated: "hoy", packages: { "project:x": { package: "x", ecosystem: "project", status: "indexed", chunks: 1, files: { "README.md": digest } } } });
+  assert.deepEqual(indexState(root).project, { files: 1, indexed: 1, changed: 0, new: 0 });
+  write(root, "README.md", text + "Más.\r\n");
+  assert.equal(indexState(root).project.changed, 1);
+  // La versión del paquete no depende de los finales de línea.
+  const a = projectVersion(root, ["README.md"]);
+  write(root, "README.md", (text + "Más.\r\n").replace(/\r\n/g, "\n"));
+  assert.equal(projectVersion(root, ["README.md"]), a);
 });
 
 test("checkRequirements traduce las respuestas de docker, ollama y uv", async () => {
@@ -296,8 +387,189 @@ test("parseArgs y run validan las órdenes y las herramientas", async () => {
   assert.deepEqual(parseArgs(["apply", "--libs", "react,vue"]).libs, ["react", "vue"]);
   assert.throws(() => parseArgs(["apply", "--nope"]), SetupDocsRagError);
   assert.throws(() => parseArgs(["apply", "--home", "/x"]), SetupDocsRagError, "sin configs de usuario, --home ya no existe");
+  assert.deepEqual(parseArgs(["reindex", "--trigger", "commit"]), { command: "reindex", root: null, target: null, libs: [], trigger: "commit", withRuntimes: true, withProject: true, dropIndex: false });
+  assert.equal(parseArgs(["reindex"]).trigger, "manual");
   await assert.rejects(run(["otra"]), (e) => e.code === 2);
   const empty = project([]);
   await assert.rejects(run(["detect", "--root", empty]), /apm install/);
 });
 
+test("detect lista todos los documentos del proyecto y excluye historiales, licencias, tests y ocultas", () => {
+  const root = project();
+  // A cualquier profundidad: la raíz, docs/, subcarpetas y una ADR suelta (RF-01).
+  write(root, "README.md", "# Demo\n");
+  write(root, "CONTRIBUTING.md", "# Cómo\n");
+  write(root, "docs/guia.md", "# Guía\n");
+  write(root, "docs/sub/api.mdx", "# API\n");
+  write(root, "frontend/README.md", "# Front\n");
+  write(root, "adr/0001.md", "# ADR\n");
+  // Historiales, licencias y avisos, con cualquier extensión, y las reglas de agente: fuera (RF-02).
+  write(root, "CHANGELOG.md", "x\n");
+  write(root, "CHANGES.md", "x\n");
+  write(root, "HISTORY.rst", "x\n");
+  write(root, "LICENSE", "x\n");
+  write(root, "LICENSE.md", "x\n");
+  write(root, "NOTICE", "x\n");
+  write(root, "AGENTS.md", "# Reglas\n");
+  write(root, "CLAUDE.md", "# Reglas\n");
+  write(root, "docs/AGENTS.md", "# Reglas\n");
+  // Carpetas ocultas, módulos y datos de prueba, en cualquier nivel: fuera.
+  write(root, ".github/x.md", "x\n");
+  write(root, ".claude/a.md", "x\n");
+  write(root, ".docs-rag/cache.md", "x\n");
+  write(root, "node_modules/p/README.md", "x\n");
+  write(root, "apm_modules/p/README.md", "x\n");
+  write(root, "sub/node_modules/p/README.md", "x\n");
+  write(root, "test/a.md", "x\n");
+  write(root, "tests/a.md", "x\n");
+  write(root, "fixtures/a.md", "x\n");
+  write(root, "sub/__snapshots__/a.md", "x\n");
+  // Secretos y un fichero de más de 512 KB: fuera sin abortar (RF-02, CB-03).
+  write(root, ".env", "T=1\n");
+  write(root, ".env.local", "T=1\n");
+  write(root, "docs/.env.dev", "T=1\n");
+  write(root, "docs/big.md", "x".repeat(MAX_DOC_BYTES + 1));
+  write(root, "nota.txt", "x\n");
+  const files = ["CONTRIBUTING.md", "README.md", "adr/0001.md", "docs/guia.md", "docs/sub/api.mdx", "frontend/README.md"];
+  // Sin git, el recorrido por carpetas da la lista completa (CB-01).
+  assert.deepEqual(projectDocFiles(root), files);
+  // Con git, la misma lista: los que git conoce a cualquier profundidad (RF-01).
+  execFileSync("git", ["init", "-q", root]);
+  execFileSync("git", ["add", "-A"], { cwd: root });
+  assert.deepEqual(projectDocFiles(root), files, "con git, la misma lista");
+  // Un fichero nuevo que git aún no sigue también entra.
+  write(root, "docs/nuevo.md", "# Nuevo\n");
+  assert.deepEqual(projectDocFiles(root), [...files.slice(0, 4), "docs/nuevo.md", ...files.slice(4)]);
+});
+
+test("reindex sin cambios no conecta y con un cambio reescribe solo la entrada del proyecto", async () => {
+  const root = project();
+  write(root, "README.md", "# Demo\n");
+  write(root, "docs/uno.md", "# Uno\n");
+  write(root, ".docs-rag/inventory.json", {
+    collection: "docs_v2_x",
+    updated: "hoy",
+    packages: {
+      "npm:react": { package: "react", ecosystem: "npm", status: "indexed", chunks: 3 },
+      "project:x": { package: "x", ecosystem: "project", status: "indexed", chunks: 2, files: { "README.md": digest("# Demo\n"), "docs/uno.md": digest("# Uno\n") } },
+    },
+  });
+  const react = { package: "react", ecosystem: "npm", version: "19.1.0", origin: "lockfile", source: "package-lock.json", runtime: false };
+  write(root, ".docs-rag/request.json", { packages: [react, { package: "x", ecosystem: "project", files: ["README.md", "docs/uno.md"], version: "vieja", runtime: false }] });
+  // Sin cambios: ni Qdrant ni Ollama. Las sondas son dobles que cuentan sus llamadas.
+  let sondas = 0;
+  const cuenta = async () => { sondas++; return { ok: true, out: "" }; };
+  const sinCambios = await reindex({ root, run: cuenta, fetchImpl: cuenta });
+  assert.deepEqual([sinCambios.outcome, sinCambios.reason], ["skipped", "sin cambios"]);
+  assert.equal(sondas, 0, "sin cambios no conecta con Qdrant ni con Ollama");
+  assert.match(readFileSync(join(root, ".docs-rag/reindex.log"), "utf8"), / manual saltado: sin cambios\n$/);
+  assert.equal(JSON.parse(readFileSync(join(root, ".docs-rag/request.json"), "utf8")).packages[1].version, "vieja", "no reescribe la petición si no hay cambios");
+  // Con un cambio: lanza el indexador (uv doble en el PATH) y reescribe solo la entrada del proyecto.
+  write(root, "docs/uno.md", "# Uno editado\n");
+  const uv = fakeUv(join(root, "_uvbin"));
+  const pathOriginal = process.env.PATH;
+  process.env.PATH = `${join(root, "_uvbin")}:${pathOriginal}`;
+  let conCambio;
+  try {
+    conCambio = await reindex({ root, trigger: "commit", run: okProbes.run, fetchImpl: okProbes.fetchImpl });
+  } finally {
+    process.env.PATH = pathOriginal;
+  }
+  assert.deepEqual(conCambio.files, { added: 0, changed: 1, deleted: 0 });
+  assert.deepEqual(conCambio.index, { packages: { "project:x": { status: "indexed", chunks: 2 } } }, "devuelve el resumen del indexador");
+  assert.ok(readFileSync(uv.log, "utf8").includes("docs_rag.indexer"), "lanza el indexador");
+  assert.ok(readFileSync(uv.log, "utf8").includes("--project-only"), "el indexador va en modo solo proyecto");
+  const request = JSON.parse(readFileSync(join(root, ".docs-rag/request.json"), "utf8"));
+  assert.deepEqual(request.packages[0], react, "la dependencia queda tal como estaba");
+  assert.deepEqual(request.packages[1], { package: "x", ecosystem: "project", files: projectDocFiles(root), version: projectVersion(root, projectDocFiles(root)), runtime: false });
+  assert.match(readFileSync(join(root, ".docs-rag/reindex.log"), "utf8"), / commit reindexados 1 \(añadidos 0, cambiados 1, borrados 0\)\n$/);
+  assert.equal(JSON.parse(readFileSync(join(root, ".docs-rag/reindex.state"), "utf8")).outcome, "reindexed");
+  assert.ok(!existsSync(join(root, ".docs-rag/reindex.lock")), "el candado se quita al terminar");
+  assert.ok(!existsSync(join(root, "CLAUDE.md")) && !existsSync(join(root, "AGENTS.md")), "no escribe nada fuera de .docs-rag/ (RF-15)");
+  // El indexador dejó el inventario al día: otro reindex no encuentra cambios (RF-05).
+  const inv = JSON.parse(readFileSync(join(root, ".docs-rag/inventory.json"), "utf8"));
+  inv.packages["project:x"].files["docs/uno.md"] = digest("# Uno editado\n");
+  write(root, ".docs-rag/inventory.json", inv);
+  assert.equal((await reindex({ root, run: okProbes.run, fetchImpl: okProbes.fetchImpl })).reason, "sin cambios");
+  // Un añadido y un borrado cuentan aparte.
+  write(root, "docs/nuevo.md", "# Nuevo\n");
+  rmSync(join(root, "README.md"));
+  process.env.PATH = `${join(root, "_uvbin")}:${pathOriginal}`;
+  try {
+    const movida = await reindex({ root, run: okProbes.run, fetchImpl: okProbes.fetchImpl });
+    assert.deepEqual(movida.files, { added: 1, changed: 0, deleted: 1 });
+  } finally {
+    process.env.PATH = pathOriginal;
+  }
+});
+
+test("reindex con Qdrant u Ollama caídos lo anota, sale con 0 y no lanza el indexador", async () => {
+  const root = project();
+  write(root, "README.md", "# Demo\n");
+  // El inventario conoce otro contenido: hay un cambio pendiente.
+  write(root, ".docs-rag/inventory.json", { collection: "docs_v2_x", updated: "hoy", packages: { "project:x": { package: "x", ecosystem: "project", status: "indexed", chunks: 1, files: { "README.md": digest("# Otra cosa\n") } } } });
+  write(root, ".docs-rag/request.json", { packages: [{ package: "x", ecosystem: "project", files: ["README.md"], version: "v", runtime: false }] });
+  // Qdrant caído y Ollama bien: se anota y sale con 0, sin lanzar el indexador (RF-16).
+  const apagado = await reindex({ root, run: okProbes.run, fetchImpl: async () => { throw new Error("sin respuesta"); } });
+  assert.equal(apagado.outcome, "skipped");
+  assert.match(apagado.reason, /^servicios apagados: Qdrant no responde/);
+  assert.match(readFileSync(join(root, ".docs-rag/reindex.log"), "utf8"), / manual saltado: servicios apagados/);
+  assert.ok(!existsSync(join(root, ".docs-rag/reindex.lock")), "el candado se quita al saltarse");
+  // detect enseña el último reindexado y por qué se saltó (RF-09).
+  const state = indexState(root);
+  assert.deepEqual(state.project.reindex, apagado);
+  // Candado vivo: otro reindexado en marcha no se espera (RF-17).
+  writeFileSync(join(root, ".docs-rag/reindex.lock"), `${process.pid}\n`);
+  const vivo = await reindex({ root, run: okProbes.run, fetchImpl: okProbes.fetchImpl });
+  assert.equal(vivo.reason, "otro reindexado en marcha");
+  assert.equal(readFileSync(join(root, ".docs-rag/reindex.lock"), "utf8"), `${process.pid}\n`, "el candado vivo no se toca");
+  // Candado huérfano: no bloquea para siempre, se quita y se sigue (CB-08).
+  const muerto = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]);
+  writeFileSync(join(root, ".docs-rag/reindex.lock"), `${muerto.stdout}\n`);
+  const huerfano = await reindex({ root, run: okProbes.run, fetchImpl: async () => { throw new Error("sin respuesta"); } });
+  assert.equal(huerfano.reason, apagado.reason, "pasó del candado huérfano hasta la sonda");
+  // request.json roto: lo anota y sale con 0 sin tocar el índice (CB-07).
+  write(root, ".docs-rag/request.json", "{roto");
+  assert.match((await reindex({ root, run: okProbes.run, fetchImpl: okProbes.fetchImpl })).reason, /request\.json no es un JSON válido/);
+  // Sin paquete project en el inventario (montado con --no-project): nada que vigilar (CB-09).
+  write(root, ".docs-rag/request.json", { packages: [] });
+  write(root, ".docs-rag/inventory.json", { collection: "docs_v2_x", updated: "hoy", packages: { "npm:react": { package: "react", ecosystem: "npm", status: "indexed", chunks: 1 } } });
+  assert.match((await reindex({ root, run: okProbes.run, fetchImpl: okProbes.fetchImpl })).reason, /sin paquete project indexado/);
+  // El inventario roto también se anota (CB-06).
+  write(root, ".docs-rag/inventory.json", "{roto");
+  assert.match((await reindex({ root, run: okProbes.run, fetchImpl: okProbes.fetchImpl })).reason, /inventory\.json no es un JSON válido/);
+});
+
+
+test("projectSummary cuenta los ficheros nuevos", () => {
+  const root = project();
+  write(root, "README.md", "# Demo\n");
+  write(root, "docs/uno.md", "# Uno\n");
+  const files = projectDocFiles(root);
+  assert.equal(projectSummary(root, files, null).new, files.length, "sin entrada del proyecto, new es files");
+  const inv = { packages: { "project:x": { package: "x", ecosystem: "project", status: "indexed", files: { "README.md": digest("# Demo\n") } } } };
+  assert.deepEqual(projectSummary(root, files, inv), { files: 2, indexed: 1, changed: 0, new: 1 });
+});
+
+test("reindex anota fallido y sale con 0", async () => {
+  const root = project();
+  write(root, "README.md", "# Demo\n");
+  write(root, ".docs-rag/inventory.json", { packages: { "project:x": { package: "x", ecosystem: "project", status: "indexed", files: { "README.md": digest("# vieja\n") } } } });
+  write(root, ".docs-rag/request.json", { packages: [{ package: "x", ecosystem: "project", files: ["README.md"], version: "v", runtime: false }] });
+  const bin = join(root, "_uvbin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "uv"), "#!/bin/sh\necho roto >&2\nexit 1\n");
+  chmodSync(join(bin, "uv"), 0o755);
+  const pathOriginal = process.env.PATH;
+  process.env.PATH = `${bin}:${pathOriginal}`;
+  let estado;
+  try {
+    estado = await reindex({ root, trigger: "commit", run: okProbes.run, fetchImpl: okProbes.fetchImpl });
+  } finally {
+    process.env.PATH = pathOriginal;
+  }
+  assert.equal(estado.outcome, "failed");
+  assert.match(readFileSync(join(root, ".docs-rag/reindex.log"), "utf8"), / commit fallido: .+\n$/);
+  assert.equal(JSON.parse(readFileSync(join(root, ".docs-rag/reindex.state"), "utf8")).outcome, "failed");
+  assert.ok(!existsSync(join(root, ".docs-rag/reindex.lock")));
+});

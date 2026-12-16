@@ -1,0 +1,220 @@
+{
+  "version": 1,
+  "basedOnMatrix": "telemetry-capability-matrix.json",
+  "sharedModule": {
+    "plannedPath": ".apm/skills/setup-phoenix/scripts/telemetry/",
+    "entry": "send.mjs",
+    "responsibilities": [
+      "Leer PHOENIX_COLLECTOR_ENDPOINT del .env del proyecto; sin la variable → no-op exit 0",
+      "Parsear metadatos de correlación del texto de encargo / prompt",
+      "Enmascarar secretos",
+      "Cola local bajo .phoenix/telemetry-queue/ si el envío falla",
+      "Emitir un span OTLP en protobuf (application/x-protobuf) a {PHOENIX_COLLECTOR_ENDPOINT}/v1/traces con la cabecera x-project-name: delivery-workflow y sin autenticación",
+      "Siempre exit 0 hacia el harness"
+    ],
+    "canonicalEvent": {
+      "tool": "claude|cursor|codex|opencode",
+      "harnessEvent": "string",
+      "sessionId": "string|null",
+      "parentSpanKey": "string|null",
+      "subagent": "string|null",
+      "model": "string|null",
+      "inputTokens": "number|null",
+      "outputTokens": "number|null",
+      "promptText": "string|null",
+      "packageVersion": "from apm.yml",
+      "issue": "parsed|null",
+      "huella": "parsed|null",
+      "roundOrClose": "parsed ronda N | cierre | null",
+      "task": "parsed|null",
+      "raw": "object (payload original, no se reenvía entero a Phoenix)"
+    },
+    "assignmentParse": {
+      "note": "Formato fijo documentado en delivery-workflow/SKILL.md «Formato del encargo». Cuatro líneas al inicio: Issue / Huella / Ronda / Task. Correlación con <!-- Ronda N --> y <!-- Cierre -->; sin nombre de rama. El parseo concreto vive en el módulo compartido.",
+      "expectedKeys": ["Issue", "Huella", "Ronda", "Task"],
+      "linePatterns": {
+        "Issue": "^Issue:\\s+([1-9][0-9]*)\\s*$",
+        "Huella": "^Huella:\\s+([0-9a-f]+)\\s*$",
+        "Ronda": "^Ronda:\\s+(0|[1-7]|cierre)\\s*$",
+        "Task": "^Task:\\s+((?:TASK-[0-9]{2}(?:\\s+TASK-[0-9]{2})*)|-)\\s*$"
+      },
+      "roundComment": "Ronda: N (1-7) ↔ <!-- Ronda N -->; Ronda: cierre ↔ <!-- Cierre -->",
+      "fallback": "Si no hay encargo parseable, enviar span con metadatos de herramienta/sesión y subagent del harness; issue/ronda/task null."
+    }
+  },
+  "adapters": {
+    "claude": {
+      "kind": "command_hooks",
+      "installByApply": [
+        "Fusionar bloque hooks en .claude/settings.json (conservar ediciones manuales)",
+        "Comando: node <skill>/scripts/telemetry/adapters/claude.mjs (o wrapper shell que invoque send)",
+        "async: true en handlers de telemetría",
+        "Allowlist sandbox: localhost y 127.0.0.1"
+      ],
+      "eventsToRegister": [
+        {
+          "event": "SessionStart",
+          "role": "abrir/recuperar la sesión de Phoenix ligada a session_id"
+        },
+        {
+          "event": "UserPromptSubmit",
+          "role": "parsear encargo del prompt; anotar issue/ronda/task en estado local de la sesión"
+        },
+        {
+          "event": "SubagentStart",
+          "role": "abrir span de subagente (agent_type / agent_id); parsear prompt del tool si viene en el flujo"
+        },
+        {
+          "event": "PostToolUse",
+          "matcher": "Agent",
+          "role": "si tool_response completed: model + usage al span del agentId; si async_launched: marcar tokens null"
+        },
+        {
+          "event": "SubagentStop",
+          "role": "cerrar span de subagente; tokens desde PostToolUse foreground o delta de agent_transcript_path"
+        },
+        {
+          "event": "Stop",
+          "role": "cerrar traza de turno/orquestador; tokens desde transcript_path si el hook no trae usage"
+        }
+      ],
+      "stdoutPolicy": "sin JSON de decisión; exit 0",
+      "limits": [
+        "SubagentStop sin usage en el payload del hook",
+        "sin transcript_path legible no se inventan tokens",
+        "lectura incremental por offset; una transcripción puede ser muy grande"
+      ]
+    },
+    "cursor": {
+      "kind": "command_hooks",
+      "installByApply": [
+        "Escribir/fusionar .cursor/hooks.json version 1",
+        "Comandos relativos al root: node .agents/skills/setup-phoenix/scripts/telemetry/adapters/cursor.mjs (ruta instalada por APM)",
+        "Allowlist .cursor/sandbox.json → networkPolicy.allow"
+      ],
+      "eventsToRegister": [
+        {
+          "event": "sessionStart",
+          "role": "estado de sesión; fire-and-forget"
+        },
+        {
+          "event": "beforeSubmitPrompt",
+          "role": "parsear encargo; continue true"
+        },
+        {
+          "event": "subagentStart",
+          "role": "span subagente; responder {\"permission\":\"allow\"}; parsear `task`"
+        },
+        {
+          "event": "subagentStop",
+          "role": "cerrar span; tokens null (límite oficial)"
+        },
+        {
+          "event": "stop",
+          "role": "cerrar traza; model desde common schema; tokens null"
+        }
+      ],
+      "stdoutPolicy": "permission allow en hooks de permiso; resto sin followup_message; exit 0",
+      "limits": [
+        "sin async nativo → script mínimo + cola",
+        "sin tokens oficiales en hooks",
+        "tipos de subagente Cursor ≠ nombres .agent.md del paquete"
+      ]
+    },
+    "codex": {
+      "kind": "command_hooks",
+      "installByApply": [
+        "Escribir/fusionar .codex/hooks.json",
+        "Asegurar features.hooks no está en false en .codex/config.toml del proyecto",
+        "Permitir localhost en permissions.<profile>.network.domains",
+        "Documentar en skill que la persona debe confiar los hooks con /hooks"
+      ],
+      "eventsToRegister": [
+        {
+          "event": "SessionStart",
+          "role": "sesión",
+          "async": true
+        },
+        {
+          "event": "UserPromptSubmit",
+          "role": "parsear encargo",
+          "async": true
+        },
+        {
+          "event": "SubagentStart",
+          "role": "abrir span agent_type/agent_id",
+          "async": true
+        },
+        {
+          "event": "PostModelRequest",
+          "role": "añadir model + token_usage al span/turn activo (incl. agent_id si viene)",
+          "async": true
+        },
+        {
+          "event": "SubagentStop",
+          "role": "cerrar span; JSON vacío/continuar inocuo",
+          "async": false,
+          "notes": "SubagentStop exige JSON en stdout si exit 0; devolver objeto mínimo válido sin continue:false"
+        },
+        {
+          "event": "Stop",
+          "role": "cerrar traza",
+          "async": true,
+          "notes": "Stop también espera JSON; respuesta mínima no bloqueante"
+        }
+      ],
+      "stdoutPolicy": "cumplir contratos por evento; nunca decision block",
+      "limits": [
+        "agregar tokens desde PostModelRequest, no desde SubagentStop",
+        "trust manual de hooks",
+        "no usar [otel] de proyecto como envío"
+      ]
+    },
+    "opencode": {
+      "kind": "typescript_plugin",
+      "installByApply": [
+        "Copiar el plugin a .opencode/plugins/delivery-workflow-phoenix/",
+        "Plugin.define id delivery-workflow-phoenix; setup suscribe eventos y spawnea/importa el módulo Node compartido",
+        "Sin cambio de sandbox de proyecto (N/A)"
+      ],
+      "eventsToRegister": [
+        {
+          "event": "session.created",
+          "role": "si parentID: span hijo (subagente); si no: sesión raíz"
+        },
+        {
+          "event": "session.inbox.enqueued",
+          "role": "parsear texto del inbox como encargo"
+        },
+        {
+          "event": "session.step.ended",
+          "role": "model + tokens en el span de la sesión/agent actual"
+        },
+        {
+          "event": "session.step.failed",
+          "role": "tokens opcionales; marcar error"
+        },
+        {
+          "event": "session.execution.succeeded|failed|interrupted",
+          "role": "cerrar traza de ejecución"
+        },
+        {
+          "event": "tool.hook execute.before/after",
+          "role": "opcional: enriquecer cuando el tool dispare subtareas; no requerido si session.created+parentID basta"
+        }
+      ],
+      "stdoutPolicy": "N/A (in-process); errores tragados → cola",
+      "limits": [
+        "árbol por parentID, no SubagentStart/Stop",
+        "API V2 Plugin.define; no asumir plugin V1",
+        "sin allowlist sandbox de proyecto",
+        "session.step.ended es la única fuente de tokens; session.usage.updated y session.usage.recorded no aportan tokens al span; el coste no se envía, Phoenix lo calcula con el modelo y los tokens"
+      ]
+    }
+  },
+  "applyResetContract": {
+    "detect": "Informar de uv, del proceso de Phoenix y de /healthz, y por herramienta: hooks/plugin presentes, sandbox allowlist, PHOENIX_COLLECTOR_ENDPOINT presente (sin revelar valores), carpeta .phoenix/ y, en OpenCode, carga del plugin y envío de prueba",
+    "apply": "Registrar solo el adaptador de la herramienta según este diseño, escribir .phoenix/ (carpeta de datos y .gitignore) sin arrancar Phoenix, que arranca /start-phoenix, y recordar apm approve de los artefactos",
+    "reset": "Quitar registros de hooks/plugin añadidos por apply; no borrar ediciones ajenas"
+  }
+}

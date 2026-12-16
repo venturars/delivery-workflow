@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +33,28 @@ test("cada skill del paquete tiene su comando y ningún comando queda sin skill"
   assert.deepEqual(diff, { missing: [], extra: [], different: [] },
     "ejecuta node .github/scripts/generate-skill-commands.mjs y sube los cambios");
   assert.ok(expectedPrompts(root).size > 0);
+});
+
+test("los prompts del repositorio están al día", () => {
+  // Escenario 24: --check no encuentra diferencias y hay un prompt por skill, incluidos los de setup-phoenix, start-phoenix y stop-phoenix.
+  const out = execFileSync(process.execPath, [join(root, ".github/scripts/generate-skill-commands.mjs"), "--check", "--root", root], { encoding: "utf8" });
+  assert.match(out, /al día/);
+  const skills = expectedPrompts(root);
+  assert.ok(skills.has("setup-phoenix"));
+  assert.ok(skills.has("setup-rules-guard"));
+  assert.match(readFileSync(join(root, PROMPTS_PATH, "setup-rules-guard.prompt.md"), "utf8"), /la skill `setup-rules-guard`/);
+  assert.ok(existsSync(join(root, PROMPTS_PATH, "setup-phoenix.prompt.md")));
+  assert.match(readFileSync(join(root, PROMPTS_PATH, "setup-phoenix.prompt.md"), "utf8"), /la skill `setup-phoenix`/);
+  for (const name of ["start-phoenix", "stop-phoenix"]) {
+    assert.ok(skills.has(name), `${name}: hay prompt esperado`);
+    assert.ok(existsSync(join(root, PROMPTS_PATH, `${name}.prompt.md`)), `${name}: prompt generado`);
+    const text = readFileSync(join(root, PROMPTS_PATH, `${name}.prompt.md`), "utf8");
+    assert.match(text, new RegExp(`la skill \`${name}\``));
+    assert.equal(text, skills.get(name), `${name}: igual que el generador`);
+  }
+  assert.equal(skills.size, 42);
+  const prompts = readdirSync(join(root, PROMPTS_PATH)).filter((f) => f.endsWith(".prompt.md"));
+  assert.equal(prompts.length, skills.size);
 });
 
 test("el comando lleva la descripción de la skill y carga la skill por su nombre", () => {

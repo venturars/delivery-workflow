@@ -40,6 +40,7 @@ class FakeStore:
         self.points: dict[str, dict] = {}
         self.dimension = None
         self.deleted: list[tuple[str, str]] = []
+        self.deleted_sources: list[tuple[str, str, str]] = []
 
     def ensure(self, dimension):
         self.dimension = dimension
@@ -50,6 +51,10 @@ class FakeStore:
     def delete_package(self, ecosystem, package):
         self.deleted.append((ecosystem, package))
         self.points = {i: p for i, p in self.points.items() if not (p["payload"]["ecosystem"] == ecosystem and p["payload"]["package"] == package)}
+
+    def delete_source(self, ecosystem, package, source):
+        self.deleted_sources.append((ecosystem, package, source))
+        self.points = {i: p for i, p in self.points.items() if not (p["payload"]["ecosystem"] == ecosystem and p["payload"]["package"] == package and p["payload"]["source"] == source)}
 
     def upload(self, points):
         for p in points:

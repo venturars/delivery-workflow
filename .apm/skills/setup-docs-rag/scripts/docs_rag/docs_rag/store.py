@@ -28,6 +28,11 @@ def package_key(p: dict) -> str:
     return f"{p['ecosystem']}:{p['package']}"
 
 
+def text_hash(text: str) -> str:
+    """Huella del texto de un fichero: el indexador la guarda por fichero y lookup la recompara con el disco."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def chunk_id(ecosystem: str, package: str, version: str, source: str, n: int) -> str:
     """uuid5 estable: el mismo fragmento de la misma versión tiene siempre el mismo id."""
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"docs-rag:{ecosystem}:{package}@{version}/{source}#{n}"))
@@ -82,6 +87,19 @@ class QdrantStore:
         if not self.has_collection():
             return
         filter_value = Filter(must=[FieldCondition(key="ecosystem", match=MatchValue(value=ecosystem)), FieldCondition(key="package", match=MatchValue(value=package))])
+        self.client.delete(self.collection, points_selector=FilterSelector(filter=filter_value), wait=True)
+
+    def delete_source(self, ecosystem: str, package: str, source: str) -> None:
+        """Borra los puntos de un solo fichero: la reindexación del proyecto va fichero a fichero."""
+        from qdrant_client.models import FieldCondition, Filter, FilterSelector, MatchValue
+
+        if not self.has_collection():
+            return
+        filter_value = Filter(must=[
+            FieldCondition(key="ecosystem", match=MatchValue(value=ecosystem)),
+            FieldCondition(key="package", match=MatchValue(value=package)),
+            FieldCondition(key="source", match=MatchValue(value=source)),
+        ])
         self.client.delete(self.collection, points_selector=FilterSelector(filter=filter_value), wait=True)
 
     def upload(self, points: list[dict]) -> None:

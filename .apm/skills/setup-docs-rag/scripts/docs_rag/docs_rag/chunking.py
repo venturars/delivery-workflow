@@ -4,7 +4,8 @@ Se corta por encabezados # a #### fuera de bloques de código. Las secciones de 
 `minimo` caracteres se unen con la siguiente del mismo fichero (la última, con la anterior)
 y las de más de `maximo` se subdividen por líneas en blanco, sin cortar bloques de código
 ni entradas de definición. El texto de cada fragmento es el original: los fragmentos de un
-fichero, unidos en orden, reproducen el fichero.
+fichero, unidos en orden, reproducen el fichero. Cada fragmento lleva además `lines`, su
+primera y su última línea sobre el texto recibido.
 """
 
 from __future__ import annotations
@@ -120,7 +121,11 @@ def split_long(text: str, max_chars: int) -> list[str]:
 
 
 def chunk_file(source: str, content: str, max_chars: int = MAX_CHARS, min_chars: int = MIN_CHARS) -> list[dict]:
-    """Fragmentos de un fichero: {"source", "n", "text", "heading_path"}. n empieza en 0 por fichero."""
+    """Fragmentos de un fichero: {"source", "n", "text", "heading_path", "lines"}. n empieza en 0 por fichero.
+
+    `lines` es la primera y la última línea del fragmento sobre `content`: los fragmentos concatenados
+    son el fichero, así que la posición de cada uno se sigue llevando la cuenta de lo ya troceado.
+    """
     if max_chars <= 0 or min_chars < 0 or min_chars >= max_chars:
         raise ValueError(f"maximo y minimo no válidos: {max_chars}/{min_chars}")
     merged: list[list[str]] = []
@@ -139,7 +144,11 @@ def chunk_file(source: str, content: str, max_chars: int = MAX_CHARS, min_chars:
         elif pending[0].strip():
             merged.append(pending)
     chunks: list[dict] = []
+    offset = 0
     for text, titles in merged:
         for piece in split_long(text, max_chars):
-            chunks.append({"source": source, "n": len(chunks), "text": piece, "heading_path": titles})
+            first = content.count("\n", 0, offset) + 1
+            last = first + piece.count("\n") - (1 if piece.endswith("\n") else 0)
+            chunks.append({"source": source, "n": len(chunks), "text": piece, "heading_path": titles, "lines": [first, last]})
+            offset += len(piece)
     return chunks

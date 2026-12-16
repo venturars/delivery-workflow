@@ -1,7 +1,24 @@
 {
   "sandbox": {
     "network": {
-      "allowedDomains": ["api.github.com", "github.com"]
+      "allowedDomains": [
+        "api.github.com",
+        "github.com"
+      ]
     }
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Edit|MultiEdit|Write|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rules-guard-claude/scripts/rules-guard.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }

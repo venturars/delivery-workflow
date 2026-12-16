@@ -4,6 +4,7 @@ import pytest
 from fakes import FakeSearcher, FakeEmbedder, FakeReranker
 
 from docs_rag.lookup import InvalidQuery, DocsLookup, NoIndex
+from docs_rag.store import text_hash
 
 INVENTORY = {
     "collection": "docs_x",
@@ -91,3 +92,71 @@ def test_invalid_queries(tmp_path):
         c.query_docs("npm:react", "  ")
     with pytest.raises(InvalidQuery, match="k va de 1"):
         c.query_docs("npm:react", "x", k=0)
+
+
+PROJECT_INVENTORY = {
+    "collection": "docs_x",
+    "packages": {
+        "project:demo": {
+            "package": "demo", "ecosystem": "project", "version": "h1", "status": "indexed",
+            "doc_type": "markdown", "filters": ["has_code", "deprecated", "symbols", "page_type", "code_language"], "chunks": 3,
+            "files": {},
+        },
+    },
+}
+
+
+def test_resolve_package_finds_the_project_like_any_dependency(tmp_path):
+    c, _ = docs_lookup(project(tmp_path, PROJECT_INVENTORY))
+    r = c.resolve_package("demo")["packages"]
+    assert [p["package"] for p in r] == ["project:demo"]
+    assert r[0]["ecosystem"] == "project" and r[0]["doc_type"] == "markdown"
+
+
+def test_project_results_carry_source_and_lines(tmp_path):
+    """Escenario 4: cada resultado del proyecto trae `source` y `lines`, y esas líneas del fichero contienen el trozo."""
+    readme = "# Demo\n\nHacer cosas bien.\n"
+    (tmp_path / "README.md").write_text(readme, encoding="utf-8")
+    inv = json.loads(json.dumps(PROJECT_INVENTORY))
+    inv["packages"]["project:demo"]["files"] = {"README.md": text_hash(readme)}
+    candidates = [{"package": "demo", "ecosystem": "project", "text": readme, "source": "README.md", "lines": [1, 3]}]
+    c, _ = docs_lookup(project(tmp_path, inv), candidates)
+    r = c.query_docs("project:demo", "hacer cosas bien")
+    assert len(r["results"]) == 1
+    result = r["results"][0]
+    assert result["source"] == "README.md" and result["lines"] == [1, 3]
+    lines = readme.splitlines(keepends=True)
+    assert "".join(lines[result["lines"][0] - 1 : result["lines"][1]]) == result["text"]
+
+
+def test_project_results_mark_the_changed_file_and_note_the_deleted_one(tmp_path):
+    readme = "# Demo\n\nHacer cosas bien.\n"
+    (tmp_path / "README.md").write_text(readme, encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "edited.md").write_text("# Editado\n\nTexto nuevo.\n", encoding="utf-8")
+    inv = json.loads(json.dumps(PROJECT_INVENTORY))
+    inv["packages"]["project:demo"]["files"] = {
+        "README.md": text_hash(readme),
+        "docs/edited.md": text_hash("# Editado\n\nTexto viejo.\n"),
+        "docs/gone.md": text_hash("lo que fuera"),
+    }
+    candidates = [
+        {"package": "demo", "ecosystem": "project", "text": "hacer things bien", "source": "README.md", "lines": [1, 3]},
+        {"package": "demo", "ecosystem": "project", "text": "texto viejo", "source": "docs/edited.md", "lines": [1, 3]},
+        {"package": "demo", "ecosystem": "project", "text": "borrado", "source": "docs/gone.md", "lines": [1, 2]},
+    ]
+    c, _ = docs_lookup(project(tmp_path, inv), candidates)
+    r = c.query_docs("project:demo", "hacer things", k=3)
+    by_source = {x["source"]: x for x in r["results"]}
+    assert set(by_source) == {"README.md", "docs/edited.md"}, "el fichero borrado no devuelve resultados"
+    assert "stale" not in by_source["README.md"], "sin cambios en el disco, el resultado es de fiar"
+    assert by_source["docs/edited.md"]["stale"] is True
+    assert len(r["notes"]) == 1 and "docs/gone.md" in r["notes"][0]
+
+
+def test_project_without_file_hashes_keeps_its_results(tmp_path):
+    """Un índice anterior sin `files` no puede comprobar el disco: los resultados salen tal cual."""
+    candidates = [{"package": "demo", "ecosystem": "project", "text": "hacer things", "source": "README.md", "lines": [1, 3]}]
+    c, _ = docs_lookup(project(tmp_path, PROJECT_INVENTORY), candidates)
+    r = c.query_docs("project:demo", "hacer things")
+    assert [x["source"] for x in r["results"]] == ["README.md"] and "notes" not in r

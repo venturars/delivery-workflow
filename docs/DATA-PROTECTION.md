@@ -17,6 +17,6 @@ Los artículos citados viajan en la skill como copia informativa de los textos c
 
 ## Registro local de trazas
 
-El monitoreo local con Langfuse guarda las trazas del ciclo en el equipo del proyecto; qué se guarda, la retención y el borrado están en [docs/LANGFUSE.md](LANGFUSE.md#retención-y-compliance), y cómo lo recoge `/setup-compliance`, en [docs/COMPLIANCE.md](COMPLIANCE.md#registro-local-de-trazas).
+El monitoreo local con Phoenix guarda las trazas del ciclo en el equipo del proyecto; qué se guarda, la retención y el borrado están en [docs/PHOENIX.md](PHOENIX.md#retención-y-compliance), y cómo lo recoge `/setup-compliance`, en [docs/COMPLIANCE.md](COMPLIANCE.md#registro-local-de-trazas).
 
 La guía no decide si ese registro exige una evaluación de impacto ni fija su base jurídica: la persona responsable del proyecto decide. Ni la guía ni `/setup-compliance` afirman que el proyecto cumpla la ley.

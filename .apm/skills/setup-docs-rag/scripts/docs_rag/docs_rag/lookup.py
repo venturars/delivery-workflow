@@ -2,7 +2,9 @@
 
 20 candidatos de Qdrant filtrados por paquete, reordenados con MiniLM-L6, y los 4 mejores. Si los
 filtros opcionales no dejan ningún candidato con puntuación >= 0,0, se repite sin ellos dentro del
-mismo paquete. Los modelos se cargan en la primera consulta.
+mismo paquete. Los modelos se cargan en la primera consulta. Los resultados del paquete del proyecto
+(ecosistema «project») se comprueban contra el disco: un fichero cambiado marca `stale: true` y un
+fichero borrado se omite y se dice en `notes`.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from .store import QDRANT_URL, OllamaEmbedder
+from .store import QDRANT_URL, OllamaEmbedder, text_hash
 from .profiles import BOOLEANS
 
 RERANKER = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -88,6 +90,30 @@ class MiniLMReranker:
         return [float(s) for s in self.model_name.predict([(question, t) for t in texts])]
 
 
+def _project_stale(root: Path | None, p: dict, results: list[dict]) -> tuple[list[dict], list[str]]:
+    """Resultados del paquete del proyecto contra el disco: cambiado → `stale: true`; borrado → fuera y en notas."""
+    hashes: dict[str, str] = p.get("files") or {}
+    if not root or not hashes:
+        return results, []
+    kept: list[dict] = []
+    missing: set[str] = set()
+    for r in results:
+        file_path = r.get("source")
+        if file_path not in hashes:
+            kept.append(r)
+            continue
+        try:
+            text = (root / file_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            missing.add(file_path)
+            continue
+        if text_hash(text) != hashes[file_path]:
+            r["stale"] = True
+        kept.append(r)
+    notes = [f"{file_path} ya no existe en el proyecto: se han quitado sus resultados." for file_path in sorted(missing)]
+    return kept, notes
+
+
 class DocsLookup:
     """Lee el inventario del proyecto en cada llamada (puede cambiar al reindexar) y carga los modelos una vez."""
 
@@ -97,11 +123,13 @@ class DocsLookup:
         self._embedder = embedder
         self._reranker = reranker
 
-    def _inventory(self) -> dict:
-        return load_inventory(find_root(self.start), self.start)
+    def _locate(self) -> tuple[Path | None, dict]:
+        """(raíz del proyecto con índice, inventario)."""
+        root = find_root(self.start)
+        return root, load_inventory(root, self.start)
 
     def resolve_package(self, name: str) -> dict:
-        inv = self._inventory()
+        _, inv = self._locate()
         wanted_name = _normalize(name.split(":", 1)[-1])
         packages = list(inv.get("packages", {}).values())
         exact_matches = [p for p in packages if _normalize(p["package"]) == wanted_name]
@@ -160,7 +188,7 @@ class DocsLookup:
             raise InvalidQuery("La pregunta no puede estar vacía.")
         if not 1 <= k <= CANDIDATES:
             raise InvalidQuery(f"k va de 1 a {CANDIDATES}.")
-        inv = self._inventory()
+        root, inv = self._locate()
         p = self._package(inv, package)
         if p.get("status") != "indexed":
             raise InvalidQuery(f"{p['package']} {p['version']} no tiene documentación indexada: {p.get('reason', 'no_docs')}.")
@@ -178,7 +206,14 @@ class DocsLookup:
         if extra and not any(r["rerank_score"] >= THRESHOLD for r in results):
             results = self._rerank(question, self._searcher.search(vector, base, CANDIDATES))
             filtered = False
-        return {"package": f"{p['ecosystem']}:{p['package']}", "version": p["version"], "doc_type": p.get("doc_type"), "filtered": filtered, "results": results[:k]}
+        results = results[:k]
+        notes: list[str] = []
+        if p["ecosystem"] == "project":
+            results, notes = _project_stale(root, p, results)
+        response = {"package": f"{p['ecosystem']}:{p['package']}", "version": p["version"], "doc_type": p.get("doc_type"), "filtered": filtered, "results": results}
+        if notes:
+            response["notes"] = notes
+        return response
 
     def _rerank(self, question: str, candidates: list[dict]) -> list[dict]:
         if not candidates:

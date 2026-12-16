@@ -1,21 +1,21 @@
 ---
 name: report-feedback
-description: "Genera un borrador de feedback enmascarado desde las trazas de Langfuse local y abre `issues/new` del paquete con issues parecidas. Úsala para reportar fallos o mejoras con evidencia; exige Langfuse arriba."
+description: "Genera un borrador de feedback enmascarado desde los spans de Phoenix local y abre `issues/new` del paquete con issues parecidas. Úsala para reportar fallos o mejoras con evidencia; exige Phoenix arriba."
 ---
 
 ### Herramienta: REPORT_FEEDBACK
 
-- **Descripción**: Úsala para abrir feedback hacia `venturars/delivery-workflow` a partir de una traza local. Hace esto:
-  - Comprueba que Langfuse local responde con las claves `LANGFUSE_*` del `.env`.
-  - Lee la traza (la más reciente o `--trace-id`) y arma un borrador estructurado: qué se esperaba, qué pasó, subagente, ronda, versión del paquete, herramienta y modelo. Sin transcripción completa del chat.
+- **Descripción**: Úsala para abrir feedback hacia `venturars/delivery-workflow` a partir de una traza local de Phoenix. Hace esto:
+  - Comprueba que Phoenix local responde en la dirección de `PHOENIX_COLLECTOR_ENDPOINT` del `.env`.
+  - Lee los spans del proyecto `delivery-workflow`, los agrupa por traza, toma la más reciente o la de `--trace-id` y arma un borrador estructurado: qué se esperaba, qué pasó, subagente, ronda, versión del paquete, herramienta y modelo. Sin transcripción completa del chat.
   - Enmascara secretos detectables y valores del `.env`.
   - Busca issues abiertas con etiqueta `feedback` en `venturars/delivery-workflow` y lista las parecidas para reutilizar o comentar.
   - Abre en el navegador `https://github.com/venturars/delivery-workflow/issues/new?title=&body=` (y `labels=feedback`). Si el cuerpo supera ~8KB en la URL, lo acorta y avisa.
 
-  Sin Langfuse arriba, el script falla con mensaje claro y no inventa el borrador. No crea la issue por API con el token del consumidor.
+  Sin Phoenix arriba, el script falla con mensaje claro y no inventa el borrador. No crea la issue por API con el token del consumidor.
 - **Comando de Terminal**: `node "<carpeta de esta skill>/scripts/report-feedback.mjs" ORDEN [OPCIONES]`, desde la raíz del repositorio.
 
-La carpeta de esta skill es la que contiene este `SKILL.md`. Rutas por herramienta: `delivery-workflow/references/tool-paths.md`. Requiere Node 24+, Langfuse local (`setup-langfuse apply`) y `gh` para la búsqueda de issues parecidas.
+La carpeta de esta skill es la que contiene este `SKILL.md`. Rutas por herramienta: `delivery-workflow/references/tool-paths.md`. Requiere Node 24+, Phoenix local (`setup-phoenix apply`) y `gh` para la búsqueda de issues parecidas.
 
 #### Especificación de Argumentos
 
@@ -40,12 +40,12 @@ La carpeta de esta skill es la que contiene este `SKILL.md`. Rutas por herramien
 
 - **Tú hablas, el script no**: El script nunca pregunta. Pregunta a la persona qué se esperaba y qué pasó, y pásalo con `--expected` y `--happened`.
 - **Flujo**:
-  1. Confirma que hubo monitoreo (`setup-langfuse`) y que hay trazas útiles.
+  1. Confirma que hubo monitoreo (`setup-phoenix`) y que hay trazas útiles.
   2. Pregunta qué se esperaba y qué pasó (texto corto; sin pegar el chat completo).
   3. Lanza `draft` con esos textos. Si hay `--trace-id` claro, úsalo.
   4. Muestra el borrador del JSON (`draft.body`) y la lista `similarIssues`. Si hay parecidas, ofrece reutilizar o comentar en una existente antes de abrir otra.
   5. Si `truncated` es true, avisa del recorte por límite de URL (~8KB) y pide completar el formulario en el navegador.
   6. Si el script ya abrió el navegador (`opened`), no lo vuelvas a abrir a mano salvo que falle.
-- **CB-07**: Si Langfuse no está arriba o faltan `LANGFUSE_*`, comunica el error del script y para. No inventes el borrador.
+- **Sin Phoenix**: Si Phoenix no está arriba o falta `PHOENIX_COLLECTOR_ENDPOINT`, comunica el error del script y para. No inventes el borrador.
 - **Secretos**: el borrador ya va enmascarado; no pegues tokens ni el `.env` en el chat ni en la issue.
 - **Procesamiento de respuestas**: El script escribe JSON por stdout, claves en inglés, textos para la persona en español. Si el código de salida no es 0, lee el error y comunícalo.

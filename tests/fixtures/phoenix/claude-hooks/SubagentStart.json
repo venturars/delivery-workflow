@@ -1,0 +1,10 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "__TRANSCRIPT_PATH__",
+  "cwd": "__CWD__",
+  "scratchpad_dir": "__SCRATCHPAD_DIR__",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "agent_id": "a00000000000000aa",
+  "agent_type": "general-purpose",
+  "hook_event_name": "SubagentStart"
+}

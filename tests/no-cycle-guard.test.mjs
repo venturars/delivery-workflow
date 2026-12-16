@@ -36,7 +36,7 @@ const AUSENTES = [
 
 test("el_manifiesto_no_declara_paquetes_de_guardia", () => {
   const manifest = read("apm.yml");
-  assert.deepEqual(apmDependencies(manifest), ["./opencode-commands"]);
+  assert.deepEqual(apmDependencies(manifest), ["./opencode-commands", "./rules-guard-claude", "./rules-guard-cursor", "./rules-guard-codex"]);
   assert.match(manifest, /^ {2}mcp:\r?\n {4}- name: eur-lex$/m);
   assert.doesNotMatch(manifest, /cycle-guard/i);
   assert.doesNotMatch(manifest, /^hooks:/m);
@@ -59,8 +59,15 @@ test("el_arbol_no_lleva_la_guardia", () => {
     assert.equal(existsSync(at(`cycle-guard-${tool}/.apm/hooks/cycle-guard.json`)), false, tool);
   }
 
-  const ignore = rows(".gitignore").filter((line) => /cycle-guard|guardia|apm-hooks|\.claude\/hooks|\.cursor\/hooks/i.test(line));
+  // `apm install` genera estos ficheros y carpetas para los hooks de reglas de Claude Code y de Cursor: son las únicas líneas admitidas.
+  const rulesHooks = [".claude/hooks/", ".claude/apm-hooks.json", ".cursor/apm-hooks.json", ".cursor/hooks.json", ".cursor/hooks/"];
+  const ignore = rows(".gitignore")
+    .filter((line) => /cycle-guard|guardia|apm-hooks|\.claude\/hooks|\.cursor\/hooks/i.test(line))
+    .filter((line) => !rulesHooks.includes(line.trim()));
   assert.deepEqual(ignore, [], ".gitignore conserva reglas de la guardia");
+  for (const line of rulesHooks) {
+    assert.ok(rows(".gitignore").some((row) => row.trim() === line), `.gitignore ignora ${line}`);
+  }
 });
 
 test("check_status_no_escribe_la_linea_de_guardia", () => {

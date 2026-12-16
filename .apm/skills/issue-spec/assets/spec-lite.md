@@ -55,3 +55,5 @@
 
 - [ ] **TASK-03:** Generar el mensaje de commit y guardar el trozo
   - **Agente:** `orquestador`
+- [ ] **TASK-04:** Pedir la revisión si la issue nombra revisores
+  - **Agente:** `orquestador`

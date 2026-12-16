@@ -1,6 +1,6 @@
 # Evaluación de impacto en la protección de datos (DPIA)
 
-<!-- Las cuatro partes del art. 35.7 del RGPD. Toma el rol, los interesados, las categorías especiales y el estado de la DPIA de la sección "## Datos personales" de docs/CONSTITUTION.md. Quita estos comentarios al rellenar. Con la guía data-protection-guideline instalada, cita los ítems DP-NN con su artículo. Si `detect` informa de `traceMonitoring` (monitoreo local con Langfuse), rellena la sección «Registro local de trazas» con esa señal y su fuente; si no, deja el hueco. No afirmes conformidad legal. -->
+<!-- Las cuatro partes del art. 35.7 del RGPD. Toma el rol, los interesados, las categorías especiales y el estado de la DPIA de la sección "## Datos personales" de docs/CONSTITUTION.md. Quita estos comentarios al rellenar. Con la guía data-protection-guideline instalada, cita los ítems DP-NN con su artículo. Si `detect` informa de `traceMonitoring` (monitoreo local con Phoenix), rellena la sección «Registro local de trazas» con esa señal y su fuente; si no, deja el hueco. No afirmes conformidad legal. -->
 
 Reglamento (UE) 2016/679, art. 35. Fecha: AAAA-MM-DD.
 
@@ -57,14 +57,14 @@ Fuente: <ruta del fichero o entrevista (AAAA-MM-DD)>
 
 ## Registro local de trazas
 
-<!-- Solo si el proyecto declara o activa el monitoreo local (p. ej. Langfuse con `setup-langfuse`): describe qué trazas se guardan en local, dónde, cuánto tiempo se conservan y quién puede verlas. Cita la fuente que detectó `traceMonitoring` sin copiar secretos. Es una descripción para revisar: no afirmes conformidad legal. Si no hay monitoreo local, deja el hueco. -->
+<!-- Solo si el proyecto declara o activa el monitoreo local (p. ej. Phoenix con `setup-phoenix`): describe qué trazas se guardan en local, dónde (`.phoenix/`), cuánto tiempo se conservan (política documentada de 30 días, sin purga automática) y quién puede verlas. Con Phoenix, cita sus límites conocidos: no tiene autenticación y solo se accede desde `127.0.0.1`, su licencia es Elastic 2.0 y la primera ejecución descarga el paquete de PyPI. Cita la fuente que detectó `traceMonitoring` sin copiar secretos. Es una descripción para revisar: no afirmes conformidad legal. Si no hay monitoreo local, deja el hueco. -->
 
 - **Monitoreo local de trazas:**
 - **Dónde se guardan:**
 - **Retención documentada:**
 - **Ámbito y acceso:**
 
-Fuente: <fuente de traceMonitoring, p. ej. .env, .langfuse/, .env.example o entrevista (AAAA-MM-DD)>
+Fuente: <fuente de traceMonitoring, p. ej. .env, .phoenix/data, .env.example, docs/PHOENIX.md o entrevista (AAAA-MM-DD)>
 
 > **Hueco:** <qué falta>
 

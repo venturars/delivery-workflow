@@ -1,0 +1,34 @@
+# SonarQube local para el análisis de calidad. Arranque: `docker compose -f docker-compose.sonarqube.yml up -d`.
+# Análisis: `docker compose -f docker-compose.sonarqube.yml run --rm sonar-scanner` (SONAR_TOKEN en el .env).
+# En Linux hay que subir `vm.max_map_count` a 262144 en el host (en Docker Desktop ya viene configurado).
+services:
+  sonarqube:
+    image: sonarqube:10.6.0-community
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - sonarqube_datos:/opt/sonarqube/data
+      - sonarqube_extensiones:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+
+  # Escáner en contenedor. No arranca con `up`: se lanza con `run --rm sonar-scanner`.
+  sonar-scanner:
+    image: sonarsource/sonar-scanner-cli:5.0.1
+    profiles: ["analisis"]
+    depends_on:
+      - sonarqube
+    user: ${USER_ID:-1000}:${GROUP_ID:-1000}
+    working_dir: /usr/src
+    environment:
+      SONAR_HOST_URL: http://sonarqube:9000
+      # El token se genera en el servidor ya arrancado y va al .env. Sin él, `up -d` arranca igual;
+      # `analyze` valida el token y sale con código 2 si falta.
+      SONAR_TOKEN: ${SONAR_TOKEN:-}
+    volumes:
+      - .:/usr/src
+
+volumes:
+  sonarqube_datos:
+  sonarqube_extensiones:
+  sonarqube_logs:

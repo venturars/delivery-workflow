@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// report-feedback: lee Langfuse local, borrador estructurado, dedupe y URL issues/new.
+// report-feedback: lee los spans de Phoenix local, borrador estructurado, dedupe y URL issues/new.
 import { execFile as execFileCb } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { langfuseConfig, readEnvText } from "../../setup-langfuse/scripts/telemetry/env.mjs";
-import { maskSecrets } from "../../setup-langfuse/scripts/telemetry/mask.mjs";
-import { resolvePackageVersion } from "../../setup-langfuse/scripts/telemetry/version.mjs";
+import { phoenixConfig, readEnvText } from "../../setup-phoenix/scripts/telemetry/env.mjs";
+import { maskSecrets } from "../../setup-phoenix/scripts/telemetry/mask.mjs";
+import { resolvePackageVersion } from "../../setup-phoenix/scripts/telemetry/version.mjs";
+import { PhoenixSpansError, assertPhoenixUp, listSpans, selectTrace, spansToTraces } from "./phoenix-spans.mjs";
 
 const execFile = promisify(execFileCb);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,27 +22,19 @@ export class ReportFeedbackError extends Error {
 export const FEEDBACK_REPO = "venturars/delivery-workflow";
 export const FEEDBACK_LABEL = "feedback";
 export const FEEDBACK_LABEL_COLOR = "5319e7";
-export const FEEDBACK_LABEL_DESCRIPTION = "Feedback del paquete desde Langfuse local";
+export const FEEDBACK_LABEL_DESCRIPTION = "Feedback del paquete desde Phoenix local";
 export const MAX_URL_BYTES = 8000;
 export const NEW_ISSUE_BASE = `https://github.com/${FEEDBACK_REPO}/issues/new`;
-export const HEALTH_PATH = "/api/public/health";
-// Langfuse v4 events_only: no legacy `/api/public/traces`.
-export const TRACES_PATH = "/api/public/v2/observations";
-export const LEGACY_TRACES_PATH = "/api/public/traces";
-export const OBSERVATION_FIELDS = "core,basic,time,io,metadata,model,usage,metrics,trace_context";
 export const DEFAULT_TRACE_LIMIT = 20;
+const MAX_SPANS = 1000;
 
 export const USAGE = [
   "Uso: report-feedback.mjs <draft|ensure-label> [opciones]",
-  "  draft         Lee Langfuse local, genera borrador enmascarado, busca issues parecidas y abre issues/new.",
+  "  draft         Lee los spans de Phoenix local, genera borrador enmascarado, busca issues parecidas y abre issues/new.",
   "  ensure-label  Crea la etiqueta feedback en el repositorio destino si falta.",
   "Opciones draft: --root RUTA  --trace-id ID  --expected TEXTO  --happened TEXTO  --title TEXTO  --limit N  --no-open",
   "Opciones ensure-label: --repo OWNER/NAME  --root RUTA",
 ].join("\n");
-
-function basicAuth(publicKey, secretKey) {
-  return `Basic ${Buffer.from(`${publicKey}:${secretKey}`, "utf8").toString("base64")}`;
-}
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
@@ -139,154 +132,20 @@ async function defaultOpenBrowser(url, exec = defaultExec) {
   return exec("xdg-open", [url]);
 }
 
-/**
- * GET autenticado a Langfuse local.
- */
-export async function langfuseFetch(path, { host, publicKey, secretKey, fetchImpl = globalThis.fetch, query } = {}) {
-  if (!host) throw new ReportFeedbackError("Falta LANGFUSE_HOST.", 1);
-  if (!publicKey || !secretKey) {
-    throw new ReportFeedbackError("Faltan LANGFUSE_PUBLIC_KEY o LANGFUSE_SECRET_KEY.", 1);
-  }
-  const base = host.replace(/\/$/, "");
-  const url = new URL(`${base}${path.startsWith("/") ? path : `/${path}`}`);
-  if (query) {
-    for (const [k, v] of Object.entries(query)) {
-      if (v == null || v === "") continue;
-      url.searchParams.set(k, String(v));
-    }
-  }
-  let res;
-  try {
-    res = await fetchImpl(url.toString(), {
-      method: "GET",
-      headers: {
-        Authorization: basicAuth(publicKey, secretKey),
-        Accept: "application/json",
-      },
-    });
-  } catch (e) {
-    throw new ReportFeedbackError(
-      `Langfuse no responde en ${base}. Arranca el monitoreo con setup-langfuse apply o comprueba LANGFUSE_HOST. (${e.message})`,
-      1,
-    );
-  }
-  const text = await res.text();
-  let body = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = text;
-  }
-  return { ok: res.ok, status: res.status, body, url: url.toString() };
-}
-
-/**
- * CB-07: falla claro si Langfuse no está arriba. No inventa borrador.
- */
-export async function assertLangfuseUp(config, { fetchImpl = globalThis.fetch } = {}) {
-  const health = await langfuseFetch(HEALTH_PATH, { ...config, fetchImpl });
-  if (health.ok) return { endpoint: "health", status: health.status };
-  // Algunas instalaciones viejas no exponen health; prueba listado vacío.
-  const traces = await langfuseFetch(TRACES_PATH, {
-    ...config,
-    fetchImpl,
-    query: { limit: 1, fields: OBSERVATION_FIELDS },
-  });
-  if (traces.ok) return { endpoint: "observations", status: traces.status };
-  // Langfuse v3 no tiene v2 observations; compatibilidad con instancias antiguas.
-  const legacy = await langfuseFetch(LEGACY_TRACES_PATH, { ...config, fetchImpl, query: { limit: 1, page: 1 } });
-  if (legacy.ok) return { endpoint: "traces", status: legacy.status };
-  throw new ReportFeedbackError(
-    `Langfuse no está arriba o rechaza la API (HTTP ${health.status}/${traces.status}). No se inventa el borrador. Arranca con setup-langfuse apply y revisa LANGFUSE_*.`,
-    1,
-  );
-}
-
 function metaOf(trace) {
-  const m = trace?.metadata && typeof trace.metadata === "object" ? trace.metadata : {};
-  const obs = Array.isArray(trace?.observations) ? trace.observations : [];
-  const first = obs[0] ?? {};
-  const firstMeta = first.metadata && typeof first.metadata === "object" ? first.metadata : {};
-  const pick = (...keys) => {
-    for (const k of keys) {
-      if (m[k] != null && m[k] !== "") return m[k];
-      if (firstMeta[k] != null && firstMeta[k] !== "") return firstMeta[k];
-      if (trace?.[k] != null && trace[k] !== "") return trace[k];
-    }
-    return null;
-  };
-  const model =
-    pick("model", "models") ??
-    first.model ??
-    first.modelParameters?.model ??
-    null;
+  const m = trace?.metadata ?? {};
   return {
-    packageVersion: pick("packageVersion", "version"),
-    tool: pick("tool"),
-    issue: pick("issue"),
-    roundOrClose: pick("roundOrClose"),
-    task: pick("task"),
-    subagent: pick("subagent"),
-    model: Array.isArray(model) ? model[0] ?? null : model,
-    huella: pick("huella"),
-    traceId: trace?.id ?? trace?.traceId ?? null,
-    name: trace?.name ?? trace?.traceName ?? null,
+    packageVersion: m.packageVersion ?? null,
+    tool: m.tool ?? null,
+    issue: m.issue ?? null,
+    roundOrClose: m.round ?? null,
+    task: m.task ?? null,
+    subagent: m.subagent ?? null,
+    model: m.model ?? null,
+    huella: m.huella ?? null,
+    traceId: trace?.traceId ?? trace?.id ?? null,
+    name: trace?.name ?? null,
   };
-}
-
-export function tracesFromObservations(observations) {
-  const byTrace = new Map();
-  for (const obs of Array.isArray(observations) ? observations : []) {
-    const traceId = obs?.traceId ?? obs?.id ?? null;
-    if (!traceId) continue;
-    if (Array.isArray(obs.observations)) {
-      byTrace.set(traceId, { id: traceId, traceId, name: obs.name ?? null, traceName: obs.traceName ?? obs.name ?? null, timestamp: obs.timestamp ?? obs.startTime ?? null, metadata: obs.metadata ?? {}, observations: obs.observations, input: obs.input ?? null, output: obs.output ?? null, ...obs, id: traceId, traceId });
-      continue;
-    }
-    if (!byTrace.has(traceId)) {
-      byTrace.set(traceId, {
-        id: traceId,
-        traceId,
-        name: obs?.traceName ?? obs?.name ?? null,
-        traceName: obs?.traceName ?? obs?.name ?? null,
-        timestamp: obs?.startTime ?? null,
-        metadata: obs?.metadata ?? {},
-        observations: [],
-        input: null,
-        output: null,
-      });
-    }
-    const trace = byTrace.get(traceId);
-    trace.observations.push(obs);
-    if (obs?.isRootObservation || !trace.input) trace.input = obs?.input ?? trace.input;
-    if (obs?.isRootObservation || !trace.output) trace.output = obs?.output ?? trace.output;
-    if (obs?.isRootObservation) {
-      trace.input = obs.input ?? trace.input;
-      trace.output = obs.output ?? trace.output;
-      trace.metadata = { ...trace.metadata, ...(obs.metadata ?? {}) };
-      trace.name = obs.traceName ?? obs.name ?? trace.name;
-    }
-  }
-  return [...byTrace.values()].sort((a, b) => String(b.timestamp ?? "").localeCompare(String(a.timestamp ?? "")));
-}
-
-/**
- * Elige la traza: por id, o la más reciente de la lista.
- */
-export function selectTrace(traces, traceId = null) {
-  const list = Array.isArray(traces) ? traces : [];
-  if (traceId) {
-    const found = list.find((t) => t?.id === traceId || t?.traceId === traceId);
-    if (!found) throw new ReportFeedbackError(`No hay traza con id ${traceId} en Langfuse local.`, 1);
-    return found;
-  }
-  if (list.length === 0) {
-    throw new ReportFeedbackError(
-      "Langfuse responde pero no hay trazas. Ejecuta un ciclo con LANGFUSE_HOST activo antes de report-feedback.",
-      1,
-    );
-  }
-  return list[0];
 }
 
 export function buildDraftFields({
@@ -332,11 +191,11 @@ export function formatDraftMarkdown(fields) {
     line("Issue de origen", fields.issue),
     line("Task", fields.task),
     line("Huella", fields.huella),
-    line("Traza Langfuse", fields.traceId),
+    line("Traza de Phoenix", fields.traceId),
     "",
     "## Notas",
     "",
-    "Borrador generado por `report-feedback` desde Langfuse local. Sin transcripción completa del chat.",
+    "Borrador generado por `report-feedback` desde Phoenix local. Sin transcripción completa del chat.",
     "",
   ].join("\n");
 }
@@ -518,46 +377,23 @@ export async function draftFeedback(opts, deps = {}) {
   const openBrowser = deps.openBrowser ?? ((url) => defaultOpenBrowser(url, exec));
 
   const root = await resolveRoot(opts, exec);
-  const config = deps.config ?? langfuseConfig(root);
+  const config = deps.config ?? phoenixConfig(root);
   if (!config.enabled || !config.host) {
     throw new ReportFeedbackError(
-      "Falta LANGFUSE_HOST en el .env. Sin Langfuse local no hay camino de feedback (activa setup-langfuse apply).",
+      "Falta PHOENIX_COLLECTOR_ENDPOINT en el .env. Sin Phoenix local no hay camino de feedback (activa setup-phoenix apply).",
       1,
     );
   }
-  if (!config.publicKey || !config.secretKey) {
-    throw new ReportFeedbackError("Faltan LANGFUSE_PUBLIC_KEY o LANGFUSE_SECRET_KEY en el .env.", 1);
-  }
 
-  const up = await assertLangfuseUp(config, { fetchImpl });
+  const up = await assertPhoenixUp(config, { fetchImpl });
 
   let trace;
   if (opts.traceId) {
-    const one = await langfuseFetch(TRACES_PATH, {
-      ...config,
-      fetchImpl,
-      query: { traceId: opts.traceId, fields: OBSERVATION_FIELDS, limit: 1000 },
-    });
-    let data = Array.isArray(one.body?.data) ? one.body.data : Array.isArray(one.body) ? one.body : [];
-    if (!one.ok || data.length === 0) {
-      const legacy = await langfuseFetch(`${LEGACY_TRACES_PATH}/${encodeURIComponent(opts.traceId)}`, { ...config, fetchImpl });
-      if (legacy.ok && legacy.body) data = [legacy.body];
-    }
-    if (!one.ok && data.length === 0) throw new ReportFeedbackError(`No se pudo leer la traza ${opts.traceId} (HTTP ${one.status}).`, 1);
-    trace = selectTrace(tracesFromObservations(data), opts.traceId);
+    const { spans } = await listSpans({ ...config, fetchImpl, traceId: opts.traceId, limit: MAX_SPANS, maxPages: 5 });
+    trace = selectTrace(spansToTraces(spans), opts.traceId);
   } else {
-    const listed = await langfuseFetch(TRACES_PATH, {
-      ...config,
-      fetchImpl,
-      query: { limit: Math.max(opts.limit * 20, 100), fields: OBSERVATION_FIELDS },
-    });
-    let data = listed.ok ? (Array.isArray(listed.body?.data) ? listed.body.data : Array.isArray(listed.body) ? listed.body : []) : [];
-    if (!listed.ok || data.length === 0) {
-      const legacy = await langfuseFetch(LEGACY_TRACES_PATH, { ...config, fetchImpl, query: { limit: opts.limit, page: 1 } });
-      if (legacy.ok) data = Array.isArray(legacy.body?.data) ? legacy.body.data : Array.isArray(legacy.body) ? legacy.body : [];
-    }
-    if (!listed.ok && data.length === 0) throw new ReportFeedbackError(`Langfuse rechazó el listado de trazas (HTTP ${listed.status}). No se inventa el borrador.`, 1);
-    trace = selectTrace(tracesFromObservations(data).slice(0, opts.limit), null);
+    const { spans } = await listSpans({ ...config, fetchImpl, limit: MAX_SPANS });
+    trace = selectTrace(spansToTraces(spans).slice(0, opts.limit), null);
   }
 
   const meta = metaOf(trace);
@@ -590,7 +426,7 @@ export async function draftFeedback(opts, deps = {}) {
   }
 
   return {
-    langfuse: { host: config.host, probe: up },
+    phoenix: { host: config.host, probe: up },
     draft: {
       title,
       body: built.body,
@@ -633,6 +469,6 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     .then((out) => console.log(out))
     .catch((e) => {
       console.error(e.message);
-      process.exit(e instanceof ReportFeedbackError ? e.code : 1);
+      process.exit(e instanceof ReportFeedbackError || e instanceof PhoenixSpansError ? e.code : 1);
     });
 }

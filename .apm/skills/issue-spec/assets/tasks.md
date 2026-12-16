@@ -3,14 +3,15 @@
 <!--
   Cada task lleva el agente que la ejecuta. Una ronda implementa una sola task de código.
   Agrupa las tasks de código en rondas cohesivas por capa arquitectónica o módulo
-  (objetivo orientativo de 2 a 5 rondas de código por issue): no separes en micro-rondas
+  (objetivo orientativo de 2 a 4 rondas de código por issue): no separes en micro-rondas
   un único fichero o subcomando de la misma capa si el cambio puede probarse junto.
   Cada task de código indica «- **Ronda:** N» (coincidente con «### Ronda N» del plan).
   El linter y el formateador van dentro de cada task de código.
   code-tester entra solo en la ronda de la última task de código y prueba todas las rondas juntas.
-  El orquestador marca la task de code-developer cuando deja pasar el linter, el formateador y las fronteras,
+  El orquestador marca la task de code-developer cuando checks.mjs run da pass o none,
   las de code-tester cuando pasa, y las de concept-developer y concept-tester cuando pasa el cierre del bloque.
-  TASK-01: el agente solo lee su bloque (`read N --task TASK-01`) y ejecuta la suite, sin spec ni plan completos.
+  TASK-01 se ejecuta antes de la ronda 1, con el código sin tocar: el agente solo lee su bloque (`read N --task TASK-01`)
+  y ejecuta la suite, sin spec ni plan completos. Su resultado es la partida del code-tester que cierra el bloque.
 -->
 
 ### Fase 1: Preparación

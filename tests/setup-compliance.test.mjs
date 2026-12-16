@@ -250,36 +250,89 @@ test("las plantillas traen aviso, fuente y hueco", () => {
 
 const sectionOf = (text, heading) => text.split(new RegExp(`^## ${heading}\\s*$`, "m"))[1]?.split(/^## /m)[0] ?? "";
 
-test("traceMonitoring sin señales: ni declarado ni activo, sin fuente y retención de 30", () => {
-  const root = project();
-  put(root, ".env", "LANGFUSE_HOST=\n");
-  assert.deepEqual(exec(root, ["detect"]).traceMonitoring, {
+const HOOK = JSON.stringify({ hooks: { Stop: ["node .agents/skills/setup-phoenix/scripts/telemetry/adapters/claude.mjs"] } });
+
+test("traceMonitoring detecta Phoenix", () => {
+  // Escenario 22: devuelve declared, active, source, sources y retentionDays según las señales de RF-26.
+  const sinSenales = project();
+  put(sinSenales, ".env", "PHOENIX_COLLECTOR_ENDPOINT=\n");
+  assert.deepEqual(exec(sinSenales, ["detect"]).traceMonitoring, {
     declared: false,
     active: false,
     source: null,
     sources: [],
     retentionDays: 30,
   });
+  assert.deepEqual(exec(project(), ["detect"]).traceMonitoring.sources, []);
+
+  const soloEnv = project();
+  put(soloEnv, ".env", "PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006\n");
+  assert.deepEqual(exec(soloEnv, ["detect"]).traceMonitoring, {
+    declared: true,
+    active: true,
+    source: ".env",
+    sources: [".env"],
+    retentionDays: 30,
+  });
+
+  const soloDatos = project();
+  mkdirSync(join(soloDatos, ".phoenix/data"), { recursive: true });
+  assert.deepEqual(exec(soloDatos, ["detect"]).traceMonitoring, {
+    declared: true,
+    active: true,
+    source: ".phoenix/data",
+    sources: [".phoenix/data"],
+    retentionDays: 30,
+  });
+
+  const soloExample = project();
+  put(soloExample, ".env.example", "# PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006\n");
+  assert.deepEqual(exec(soloExample, ["detect"]).traceMonitoring, {
+    declared: true,
+    active: false,
+    source: ".env.example",
+    sources: [".env.example"],
+    retentionDays: 30,
+  });
+
+  for (const rel of [".claude/settings.json", ".cursor/hooks.json", ".codex/hooks.json"]) {
+    const conHooks = project();
+    put(conHooks, rel, HOOK);
+    const tm = exec(conHooks, ["detect"]).traceMonitoring;
+    assert.equal(tm.active, true, rel);
+    assert.deepEqual(tm.sources, [rel]);
+  }
+  // La ruta con barras invertidas (Windows) también cuenta.
+  const windows = project();
+  put(windows, ".claude/settings.json", "node .agents\\skills\\setup-phoenix\\scripts\\telemetry\\adapters\\claude.mjs\n");
+  assert.deepEqual(exec(windows, ["detect"]).traceMonitoring.sources, [".claude/settings.json"]);
+
+  const conPlugin = project();
+  mkdirSync(join(conPlugin, ".opencode/plugins/delivery-workflow-phoenix"), { recursive: true });
+  const plugin = exec(conPlugin, ["detect"]).traceMonitoring;
+  assert.equal(plugin.active, true);
+  assert.deepEqual(plugin.sources, [".opencode/plugins/delivery-workflow-phoenix"]);
 });
 
-test("traceMonitoring ignora un LANGFUSE_HOST comentado en .env", () => {
+test("traceMonitoring ignora la variable comentada y los hooks de otras herramientas", () => {
   const root = project();
-  put(root, ".env", "# LANGFUSE_HOST=http://127.0.0.1:3000\n");
+  put(root, ".env", "# PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006\n");
+  put(root, ".claude/settings.json", JSON.stringify({ hooks: { Stop: ["node otro-script.mjs"] } }));
   const tm = exec(root, ["detect"]).traceMonitoring;
   assert.equal(tm.declared, false);
   assert.equal(tm.active, false);
   assert.equal(tm.source, null);
 });
 
-test("traceMonitoring con LANGFUSE_HOST en .env está activo y no filtra secretos", () => {
+test("traceMonitoring con la variable en .env está activo y no filtra secretos", () => {
   const root = project();
   const secret = "valor-secreto-de-prueba-no-real";
-  const publicKey = "clave-publica-de-prueba-no-real";
+  const judgeKey = "clave-del-juez-de-prueba-no-real";
   put(root, ".env", [
-    "LANGFUSE_HOST=http://127.0.0.1:3000",
-    `LANGFUSE_PUBLIC_KEY=${publicKey}`,
-    `LANGFUSE_SECRET_KEY=${secret}`,
-    "LANGFUSE_JUDGE_MODEL=llama3.2",
+    "PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006",
+    `PHOENIX_JUDGE_API_KEY=${judgeKey}`,
+    `GITHUB_TOKEN=${secret}`,
+    "PHOENIX_JUDGE_MODEL=llama3.2",
   ].join("\n"));
   const json = run(["detect", "--root", root]);
   const tm = JSON.parse(json).traceMonitoring;
@@ -288,64 +341,95 @@ test("traceMonitoring con LANGFUSE_HOST en .env está activo y no filtra secreto
   assert.equal(tm.source, ".env");
   assert.deepEqual(tm.sources, [".env"]);
   assert.equal(tm.retentionDays, 30);
-  assert.ok(!json.includes(secret), "no devuelve LANGFUSE_SECRET_KEY");
-  assert.ok(!json.includes(publicKey), "no devuelve LANGFUSE_PUBLIC_KEY");
-});
-
-test("traceMonitoring documentado pero no activo distingue declared de active", () => {
-  const root = project();
-  put(root, ".env.example", "# LANGFUSE_HOST=http://127.0.0.1:3000\n");
-  const tm = exec(root, ["detect"]).traceMonitoring;
-  assert.equal(tm.declared, true);
-  assert.equal(tm.active, false);
-  assert.equal(tm.source, ".env.example");
-  assert.deepEqual(tm.sources, [".env.example"]);
-  assert.equal(tm.retentionDays, 30);
+  assert.ok(!json.includes(secret), "no devuelve el token del .env");
+  assert.ok(!json.includes(judgeKey), "no devuelve PHOENIX_JUDGE_API_KEY");
+  assert.ok(!json.includes("http://127.0.0.1:6006"), "no devuelve el valor de la variable");
 });
 
 test("traceMonitoring cita la documentación local sin activar el monitoreo", () => {
   const root = project();
-  put(root, ".env.example", "# LANGFUSE_HOST=http://127.0.0.1:3000\n");
-  put(root, "docs/LANGFUSE.md", "# Langfuse local\n\nRetención de 30 días.\n");
+  put(root, ".env.example", "# PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006\n");
+  put(root, "docs/PHOENIX.md", "# Monitoreo local\n\nRetención de 30 días.\n");
   const tm = exec(root, ["detect"]).traceMonitoring;
   assert.equal(tm.declared, true);
   assert.equal(tm.active, false);
-  assert.deepEqual(tm.sources, [".env.example", "docs/LANGFUSE.md"]);
+  assert.deepEqual(tm.sources, [".env.example", "docs/PHOENIX.md"]);
   assert.equal(tm.source, ".env.example");
   assert.equal(tm.retentionDays, 30);
+
+  // Solo la documentación: declarado, no activo.
+  const soloDoc = project();
+  put(soloDoc, "docs/PHOENIX.md", "# Monitoreo local\n");
+  const doc = exec(soloDoc, ["detect"]).traceMonitoring;
+  assert.equal(doc.declared, true);
+  assert.equal(doc.active, false);
+  assert.ok(doc.sources.includes("docs/PHOENIX.md"));
 });
 
-test("traceMonitoring reúne compose, hooks y plugin con la primera fuente citable", () => {
+test("traceMonitoring reúne la carpeta de datos, hooks y plugin con la primera fuente citable", () => {
   const root = project();
-  const hook = JSON.stringify({ hooks: { Stop: ["node .apm/skills/setup-langfuse/scripts/telemetry.mjs"] } });
-  put(root, ".langfuse/docker-compose.yml", "services: {}\n");
-  put(root, ".claude/settings.json", hook);
-  put(root, ".cursor/hooks.json", hook);
-  put(root, ".codex/hooks.json", hook);
-  mkdirSync(join(root, ".opencode/plugins/delivery-workflow-langfuse"), { recursive: true });
-  put(root, ".env.example", "# LANGFUSE_HOST=http://127.0.0.1:3000\n");
-  put(root, "docs/LANGFUSE.md", "# Langfuse local\n");
+  mkdirSync(join(root, ".phoenix/data"), { recursive: true });
+  put(root, ".claude/settings.json", HOOK);
+  put(root, ".cursor/hooks.json", HOOK);
+  put(root, ".codex/hooks.json", HOOK);
+  mkdirSync(join(root, ".opencode/plugins/delivery-workflow-phoenix"), { recursive: true });
+  put(root, ".env.example", "# PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006\n");
+  put(root, "docs/PHOENIX.md", "# Monitoreo local\n");
   const tm = exec(root, ["detect"]).traceMonitoring;
   assert.equal(tm.declared, true);
   assert.equal(tm.active, true);
-  assert.equal(tm.source, ".langfuse/docker-compose.yml");
+  assert.equal(tm.source, ".phoenix/data");
   assert.deepEqual(tm.sources, [
-    ".langfuse/docker-compose.yml",
+    ".phoenix/data",
     ".claude/settings.json",
     ".cursor/hooks.json",
     ".codex/hooks.json",
-    ".opencode/plugins/delivery-workflow-langfuse",
+    ".opencode/plugins/delivery-workflow-phoenix",
     ".env.example",
-    "docs/LANGFUSE.md",
+    "docs/PHOENIX.md",
   ]);
   assert.equal(tm.retentionDays, 30);
 });
 
-test("dpia_menciona_registro_local_langfuse", () => {
+test("traceMonitoring solo cita .env.example si existe y contiene la variable", () => {
+  // Revisión, punto 4: sin la variable, la fuente citable es docs/PHOENIX.md.
+  const sinVariable = project();
+  put(sinVariable, ".env.example", "OTRA=valor\n# PHOENIX_JUDGE_MODEL=\n");
+  put(sinVariable, "docs/PHOENIX.md", "# Monitoreo local\n");
+  const a = exec(sinVariable, ["detect"]).traceMonitoring;
+  assert.deepEqual(a.sources, ["docs/PHOENIX.md"]);
+  assert.equal(a.source, "docs/PHOENIX.md");
+  assert.equal(a.declared, true);
+  assert.equal(a.active, false);
+
+  const ausente = project();
+  put(ausente, "docs/PHOENIX.md", "# Monitoreo local\n");
+  const b = exec(ausente, ["detect"]).traceMonitoring;
+  assert.deepEqual(b.sources, ["docs/PHOENIX.md"]);
+  assert.equal(b.source, "docs/PHOENIX.md");
+
+  const soloSinVariable = project();
+  put(soloSinVariable, ".env.example", "OTRA=valor\n");
+  assert.deepEqual(exec(soloSinVariable, ["detect"]).traceMonitoring, {
+    declared: false,
+    active: false,
+    source: null,
+    sources: [],
+    retentionDays: 30,
+  });
+
+  const conVariable = project();
+  put(conVariable, ".env.example", "# PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006\n");
+  put(conVariable, "docs/PHOENIX.md", "# Monitoreo local\n");
+  const c = exec(conVariable, ["detect"]).traceMonitoring;
+  assert.deepEqual(c.sources, [".env.example", "docs/PHOENIX.md"]);
+  assert.equal(c.source, ".env.example");
+});
+
+test("la plantilla de la DPIA trae la sección de registro local de trazas", () => {
   const text = readFileSync(new URL("dpia.md", assets), "utf8");
   const section = sectionOf(text, "Registro local de trazas");
   assert.ok(section, "la DPIA trae la sección «Registro local de trazas»");
-  assert.match(section, /Langfuse/);
   assert.match(section, /traceMonitoring/);
   assert.match(section, /monitoreo local/i);
   assert.match(section, /cuánto tiempo se conservan/i);
@@ -357,11 +441,10 @@ test("dpia_menciona_registro_local_langfuse", () => {
   assert.equal(text.split("\n").filter((l) => l.trim() !== "").at(-1).trim(), DISCLAIMER);
 });
 
-test("system_card_menciona_el_registro_local_en_la_evaluación", () => {
+test("la ficha del sistema menciona el registro local en la evaluación", () => {
   const text = readFileSync(new URL("system-card.md", assets), "utf8");
   const section = sectionOf(text, "Evaluación");
   assert.match(section, /traceMonitoring/);
-  assert.match(section, /Langfuse/);
   assert.match(section, /registro local de trazas/i);
   assert.match(section, /sin copiar secretos/i);
   assert.match(section, /no una afirmación de conformidad/i);
@@ -378,7 +461,7 @@ test("write genera una DPIA con el registro local citado y sin conformidad", () 
     "",
     "## Registro local de trazas",
     "",
-    "- **Monitoreo local de trazas:** Langfuse local, con retención de 30 días.",
+    "- **Monitoreo local de trazas:** local, con retención de 30 días.",
     "",
     "Fuente: .env",
     "",

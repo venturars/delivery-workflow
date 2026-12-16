@@ -1,5 +1,5 @@
 name: delivery-workflow
-version: "4.4.0"
+version: "4.5.0"
 description: Flujo de entrega para opencode, Claude Code, Cursor y Codex. De la idea a la revisión en GitHub o GitLab, con issue, rama, pull request en draft, spec en la issue y ciclo de desarrollo y tests por rondas, en español.
 author: Ventura Rodríguez
 repository: https://github.com/venturars/delivery-workflow
@@ -8,6 +8,9 @@ targets: [opencode, claude, cursor, codex]
 dependencies:
   apm:
     - ./opencode-commands
+    - ./rules-guard-claude
+    - ./rules-guard-cursor
+    - ./rules-guard-codex
   mcp:
     - name: eur-lex
       registry: false

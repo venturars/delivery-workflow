@@ -253,15 +253,15 @@ export function readPersonalData(text) {
   return result;
 }
 
-// --- Registro local de trazas (monitoreo local, p. ej. Langfuse con setup-langfuse) ---
+// --- Registro local de trazas (monitoreo local con Phoenix, activado con setup-phoenix) ---
 // Solo lee señales del proyecto: esta skill no activa ni configura el monitoreo.
 
-export const TRACE_HOST_KEY = "LANGFUSE_HOST";
+export const TRACE_HOST_KEY = "PHOENIX_COLLECTOR_ENDPOINT";
 export const TRACE_RETENTION_DAYS = 30;
-const TRACE_COMPOSE = ".langfuse/docker-compose.yml";
-const TRACE_PLUGIN_DIR = ".opencode/plugins/delivery-workflow-langfuse";
+const TRACE_DATA_DIR = ".phoenix/data";
+const TRACE_PLUGIN_DIR = ".opencode/plugins/delivery-workflow-phoenix";
 const TRACE_HOOK_FILES = [".claude/settings.json", ".cursor/hooks.json", ".codex/hooks.json"];
-const TRACE_DOC = "docs/LANGFUSE.md";
+const TRACE_DOC = "docs/PHOENIX.md";
 
 const hasEnvKey = (text, key, commented = false) => {
   if (text === null || text === undefined) return false;
@@ -275,21 +275,22 @@ export function traceMonitoringReport(root) {
   const envText = readIfExists(join(root, ".env"));
   const exampleText = readIfExists(join(root, ".env.example"));
   const inEnv = hasEnvKey(envText, TRACE_HOST_KEY);
-  const documented = hasEnvKey(exampleText, TRACE_HOST_KEY, true) || existsSync(join(root, TRACE_DOC));
-  const compose = existsSync(join(root, TRACE_COMPOSE));
+  const inExample = hasEnvKey(exampleText, TRACE_HOST_KEY, true);
+  const hasDoc = existsSync(join(root, TRACE_DOC));
+  const hasData = existsSync(join(root, TRACE_DATA_DIR));
   const sources = [];
   if (inEnv) sources.push(".env");
-  if (compose) sources.push(TRACE_COMPOSE);
+  if (hasData) sources.push(TRACE_DATA_DIR);
   for (const rel of TRACE_HOOK_FILES) {
     const text = readIfExists(join(root, rel));
-    if (text !== null && /setup-langfuse[\/\\]scripts[\/\\]telemetry/.test(text)) sources.push(rel);
+    if (text !== null && /setup-phoenix[\/\\]scripts[\/\\]telemetry/.test(text)) sources.push(rel);
   }
   if (existsSync(join(root, TRACE_PLUGIN_DIR))) sources.push(TRACE_PLUGIN_DIR);
-  if (documented && !sources.includes(".env.example")) sources.push(".env.example");
-  if (documented && existsSync(join(root, TRACE_DOC))) sources.push(TRACE_DOC);
+  if (inExample) sources.push(".env.example");
+  if (hasDoc) sources.push(TRACE_DOC);
   return {
-    declared: documented || inEnv || sources.length > 0,
-    active: inEnv || compose || sources.some((s) => s !== ".env.example" && s !== TRACE_DOC),
+    declared: inExample || hasDoc || inEnv || sources.length > 0,
+    active: inEnv || hasData || sources.some((s) => s !== ".env.example" && s !== TRACE_DOC),
     source: sources[0] ?? null,
     sources,
     retentionDays: TRACE_RETENTION_DAYS,

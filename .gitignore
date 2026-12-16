@@ -11,8 +11,13 @@ apm.lock.yaml
 opencode.json
 .claude/agents/
 .claude/skills/
+.claude/hooks/
+.claude/apm-hooks.json
 .cursor/agents/
 .cursor/mcp.json
+.cursor/apm-hooks.json
+.cursor/hooks.json
+.cursor/hooks/
 
 .DS_Store
 __pycache__/
@@ -20,5 +25,3 @@ __pycache__/
 
 .vscode/
 
-# Copia local de trabajo de Langfuse: no se versiona.
-.wip-langfuse-backup/

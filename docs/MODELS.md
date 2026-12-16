@@ -1,6 +1,6 @@
 # Modelos de los agentes
 
-Cada agente puede ejecutarse con un modelo distinto: uno de mayor capacidad para el que redacta la especificación y uno ligero para el que lanza un script. Como cada persona dispone de una suscripción diferente, el paquete no incluye el modelo: se elige con `/configure-models` ([cómo llamar a una skill](../README.md#uso)). Elegir modelo es opcional. En opencode hay que ejecutarlo antes de usar el flujo, porque además quita `skills:` de los agentes ([opencode](#notas-por-herramienta)).
+Cada agente puede ejecutarse con un modelo distinto: uno de mayor capacidad para el que redacta la especificación y uno ligero para el que lanza un script. Como cada persona dispone de una suscripción diferente, el paquete no incluye el modelo: se elige con `/configure-models` ([cómo llamar a una skill](../README.md#uso)). Elegir modelo es opcional. En opencode hay que ejecutarlo antes de usar el flujo, porque además quita `skills:` de los agentes ([opencode](#después-de-apm-install-o-apm-update)).
 
 Funciona con los agentes compatibles que tengan carpeta de agentes en el proyecto.
 
@@ -19,7 +19,7 @@ node .agents/skills/configure-models/scripts/configure-models.mjs reset         
 
 ## Niveles
 
-Cada agente tiene asignado un nivel y cada herramienta selecciona, entre los modelos disponibles, el que corresponde. La configuración está en [agent-profiles.json](../.apm/skills/configure-models/assets/agent-profiles.json): para modificar el criterio, edita ese archivo (prevalece el primer patrón que coincide).
+Cada agente tiene asignado un nivel y cada herramienta selecciona, entre los modelos disponibles, el que corresponde. El nivel de cada modelo sale de su nombre con una regla general, la misma en las cuatro herramientas ([cómo se recomienda](#cómo-se-recomienda)). La configuración está en [agent-profiles.json](../.apm/skills/configure-models/assets/agent-profiles.json): para modificar el criterio, edita ese archivo (las señales del nombre van en `classify`, y los modelos que no se quieren en `excluded`, ver [modelos excluidos](#modelos-excluidos)).
 
 | Agente | Nivel | Por qué |
 |---|---|---|
@@ -40,9 +40,9 @@ Por eso cada nivel lleva un esfuerzo, y ninguno `xhigh` ni `max`. Está en `effo
 
 | Nivel | Esfuerzo | Por qué |
 |---|---|---|
-| pesado | `high` | Razona a fondo, sin pagar el coste de `xhigh`. |
-| segunda opinión | `high` | Razona como el primer revisor, con otro modelo. |
-| estándar | `medium` | Equilibrio entre calidad, tokens y tiempo. |
+| pesado | `medium` | Razonamiento medio por defecto: un fallo aquí se repite en todas las rondas. Si hace falta más, se sube en el perfil. |
+| segunda opinión | `medium` | Basta para ver fallos que el primer revisor no ve, con otro modelo. |
+| estándar | `low` | Escribir código y tests a partir de una spec clara no necesita razonar más. |
 | ligero | `low` | Tareas acotadas: razonar más solo añade espera. |
 
 | Herramienta | Esfuerzo en el archivo del agente |
@@ -78,7 +78,11 @@ La lista de países con decisión no se copia aquí: la mantiene la Comisión y 
 - La base se declara por proveedor, con `apply --basis BASE --source URL` (en opencode, con `--provider`). Las bases son `eee`, `adecuacion`, `clausulas` y `ninguna`: salen de los artículos de arriba y están en `transfers.bases` de [agent-profiles.json](../.apm/skills/configure-models/assets/agent-profiles.json), la única fuente. `--source` es la URL del documento del proveedor que dice dónde procesa los datos: su contrato de tratamiento, su política o su lista de subencargados.
 - Se guarda con la fecha en `.git/delivery-workflow-models.json`, junto al proveedor. Si alguien pregunta «¿por qué usáis este modelo?», se enseña la ley, la fuente del proveedor y la fecha. `reset` quita los modelos y conserva las bases.
 - `detect` devuelve `transfer`: el proveedor, su base (o `null`) y las bases posibles. Sin base, `notes` dice «Falta la base de transferencia», `check-status` lo lista y el script no aplica ningún modelo de ese proveedor: los agentes heredan el del chat hasta que se declare.
-- Con `ninguna`, el script no propone ni aplica ningún modelo de ese proveedor, y `--set` con uno de ellos falla. La skill propone otro proveedor y decide la persona.
+- Los modelos guardados de un proveedor sin base se conservan en el fichero, también los escritos a mano, y `apply --basis` los aplica. Mientras tanto, `check-status` da esos agentes por al día y pide declarar la base.
+- Con `ninguna`, el script no propone ni aplica ningún modelo de ese proveedor, y `--set` con uno de ellos falla. Lo guardado de ese proveedor se sustituye. La skill propone otro proveedor y decide la persona.
+- Un proveedor local (por ejemplo, `ollama/…` en opencode) entra por la misma regla que uno remoto y también necesita base. Sin prioridad sobre los remotos. Un runtime en tu equipo, que no envía datos a ningún tercero, no tiene transferencia: se declara `eee` (art. 44). Un runtime alojado por otra organización dentro del EEE se declara también con base `eee`, y `--source` apunta al contrato o a la documentación de tratamiento de esa organización. El contrato del art. 28.3 es requisito aparte, no una base: esa organización es encargada (art. 4.8 y 28.3). Antes de declarar `eee`, comprueba que no hay subencargados, acceso remoto ni telemetría fuera del EEE; si los hay, procede `clausulas` (art. 46) o `ninguna`. El paquete no guarda ninguna URL fija: `--source` lo aporta quien configura (CL-02; RGPD 4.8, 28.3, 44). El criterio de CL-02 se mantiene. Hay transferencia si el encargado del EEE usa subencargados, acceso remoto o almacenamiento fuera del EEE; entonces procede `clausulas` o `ninguna`. Un encargado del EEE sujeto a legislación de un tercer país exige valorar el art. 28 antes de declarar `eee` (CL-03; RGPD 4.8, 4.10, 28.3, 44, 46).
+
+Nota de fuentes: se leyeron completas la guía de la AEPD «Garantías para las transferencias de datos personales a terceros países u organizaciones internacionales», modificación de 19/6/2026, y el EDPB 05/2021 versión 2.0, adoptada el 14/2/2023 (PDF oficial de 24 páginas). Queda sin leer la versión 1.0 de 2021.
 
 Cuando el proveedor es nuevo o cambia, la skill busca ella misma dónde procesa los datos, lo cruza con la regla leída en EUR-Lex y propone la base con su fuente. La persona solo confirma. Si la skill no encuentra la fuente, no declara base y no se aplican modelos de ese proveedor.
 
@@ -90,7 +94,7 @@ El orquestador no es un agente con fichero propio: es la sesión donde llamas a 
 - Cada paso relee el chat entero. En sesiones reales, un modelo lento tardaba 8–9 segundos por paso vacío frente a 4 de uno rápido, con el mismo contexto.
 - Lo pesado (la spec, el código, la revisión) lo hacen los subagentes con su propio modelo.
 
-**En Claude Code, `/configure-models` también fija el modelo del orquestador.** Lo propone en la misma tabla que los agentes, como fila «orquestador», y la persona lo acepta, lo cambia o lo deja en `heredar` (`--set delivery-workflow=MODELO|inherit`); lo que elige se guarda. Escribe `model` y `effort` en `.claude/skills/delivery-workflow/SKILL.md`, con el nivel y el esfuerzo de `skills` en [agent-profiles.json](../.apm/skills/configure-models/assets/agent-profiles.json): hoy `sonnet` con esfuerzo `low`. Claude Code usa ese modelo en el turno que empieza con `/delivery-workflow` escrito por la persona; si Claude abre la skill por su cuenta, la sesión sigue con el modelo del chat. El esfuerzo vale para el turno en curso.
+**En Claude Code, `/configure-models` también fija el modelo del orquestador.** Lo propone en la misma tabla que los agentes, como fila «orquestador», y la persona lo acepta, lo cambia o lo deja en `heredar` (`--set delivery-workflow=MODELO|inherit`); lo que elige se guarda. Escribe `model` y `effort` en `.claude/skills/delivery-workflow/SKILL.md`, con el nivel y el esfuerzo de `skills` en [agent-profiles.json](../.apm/skills/configure-models/assets/agent-profiles.json): con la base de Anthropic declarada, la regla da `haiku` con esfuerzo `low`; sin base declarada, el orquestador no lleva modelo. Claude Code usa ese modelo en el turno que empieza con `/delivery-workflow` escrito por la persona; si Claude abre la skill por su cuenta, la sesión sigue con el modelo del chat. El esfuerzo vale para el turno en curso.
 
 Un subagente sin modelo hereda el de la sesión, y la skill cambia el de la sesión. Por eso el orquestador solo lleva modelo cuando todos los agentes llevan el suyo: si uno hereda (sin modelos detectados, sin base de transferencia o con `--set agente=inherit`), `apply` quita el modelo de la skill y las notas lo dicen. `reset` también lo quita. Un `model` o `effort` escrito a mano en el frontmatter de esa skill se sustituye en cada `apply`, igual que en los agentes: para cambiarlo, edita `skills` en `agent-profiles.json`.
 
@@ -98,7 +102,7 @@ Un subagente sin modelo hereda el de la sesión, y la skill cambia el de la sesi
 
 ## Dos modelos para revisar pull requests
 
-La [revisión](REVIEW-PR.md) usa dos modelos distintos. Dos versiones de un mismo modelo, como `composer-2.5` y `composer-2.5-fast` o `gpt-5` y `gpt-5-high`, no cuentan como distintos. La propuesta da a `pr-second-reviewer` un modelo diferente del que lleva `pr-reviewer`; si la herramienta no ofrece otro que encaje, lo deja sin modelo y las notas lo dicen. Puedes asignarlo a mano. Para ver qué llevan ahora los agentes de una herramienta, sin escribir nada:
+La [revisión](REVIEW-PR.md) usa dos modelos distintos. Dos versiones de un mismo modelo, como `composer-2.5` y `composer-2.5-fast` o `gpt-5` y `gpt-5-high`, no cuentan como distintos. En **Cursor**, «distinto» es por **familia** (`composer`, `grok` —incluido `cursor-grok`—, `claude`, `gpt`): `opus` y `sonnet` no bastan para la doble revisión. La propuesta da a `pr-second-reviewer` un modelo de otro proveedor que el de `pr-reviewer` (ver [cómo se recomienda](#cómo-se-recomienda)); si la herramienta no ofrece otro proveedor, otro modelo distinto de la misma herramienta, y la salida avisa. Si no queda ninguno distinto, lo deja sin modelo y las notas lo dicen. Puedes asignarlo a mano. Para ver qué llevan ahora los agentes de una herramienta, sin escribir nada:
 
 ```bash
 node .agents/skills/configure-models/scripts/configure-models.mjs review-models --target codex
@@ -119,32 +123,32 @@ node .agents/skills/configure-models/scripts/configure-models.mjs review-models 
 
 El modelo depende de la suscripción de cada persona: si se versionara, quien no lo tuviera recibiría un agente inoperativo. Por ello los agentes del paquete se tratan como resultado de la instalación y la línea `model` se deja fuera de los commits. Gestionar el `.gitignore` queda fuera del alcance de `/configure-models`.
 
-## Notas por herramienta
+## Cómo se recomienda
 
-Cada comando externo tiene un límite de 10 s, salvo `opencode models`, con 30 s porque la primera llamada puede descargar el catálogo: si no responde (por ejemplo, por falta de sesión iniciada), el resultado es «desconocido» y los agentes heredan el modelo del chat.
+Cada modelo entra en un nivel por su nombre, con la misma regla en las cuatro herramientas:
 
-**opencode** (verificado con 1.19.6 y 2.4.2, con un modelo simulado)
-- Lista de modelos: `opencode models`, lanzado en la raíz del proyecto. Si `opencode` no está en el PATH, en macOS se usa el comando que trae la app de escritorio (`OpenCode.app`).
-- Los modelos van como `proveedor/modelo`, y así se escriben en `--set`, en `--models` y en la línea `model:` del agente.
-- Con varios proveedores no hay propuesta hasta elegir uno: la skill lo pregunta y lo pasa con `--provider nombre`, que se guarda con las elecciones. Sin proveedor elegido, `--yes` deja que los agentes hereden el modelo del chat. La lista incluye los modelos gratuitos del proveedor `opencode` aunque no tenga credenciales.
-- `apply` quita `skills:` de los agentes del paquete en `.opencode/agents/`, haya o no modelos que escribir. opencode no precarga esas skills y envía el campo al proveedor del modelo en las peticiones `openai-compatible`; cada agente carga las skills que su texto nombra. `reset` no lo repone.
-- Tras `apply`, `check-status` dice «configurado» aunque ningún agente lleve modelo.
-- Un nombre desconocido **falla** al llamar al agente.
+- **Ligero** si el nombre trae una señal de velocidad (`flash`, `mini`, `haiku`, `lite`, `nano` o `fast`) o termina en esfuerzo bajo (`low`).
+- **De capacidad** si el nombre trae una versión o es un alias conocido de la herramienta (`opus`, `sonnet` y `haiku` en Claude Code), y no trae señal de velocidad ni un uso que no sea chat (incrustación, audio, imagen, moderación).
+- **Sin nivel** en cualquier otro caso: el modelo no se propone, el agente hereda el del chat y las notas lo dicen.
 
-**Cursor** (verificado con `cursor-agent` 2026.11.11, plan Plus)
-- Lista de modelos: `cursor-agent --list-models` y, si falla, `cursor-agent models`. No se ejecuta `agent`, por ser un nombre demasiado genérico. Sin la CLI no hay lista: se facilita con `--models id1,id2,...` (por ejemplo, la que conoce la sesión de Cursor para subagentes) y la propuesta por nivel funciona igual, o el modelo se indica manualmente con `--set`.
-- El nombre exacto que figura en la lista es válido en el frontmatter (`grok-4.7-medium` se ejecutó con ese modelo). Un nombre desconocido **no genera error**: el agente usa el modelo del chat y solo se deja una nota en el resultado.
-- La lista incluye modelos que el plan no permite (`grok-4.7-low` y `grok-4.7-high` fallaron como subagente). Los patrones son por familia (`claude-*`, `gpt-5*`, `composer`), sin versiones fijas; si uno falla, se cambia con `--set`. Un administrador Enterprise puede restringir más modelos.
-- Un `cursor-agent` de 2025 interpreta `models` como una instrucción al agente. Por ello se ejecuta después de `--list-models`, en una carpeta temporal vacía, con un límite de 10 s, y solo se acepta una salida que empiece por «Available models».
-- Hay informes de que el IDE ignora `model` en determinados casos. Solo se verificó la CLI; en el IDE conviene comprobar qué modelo usó el subagente.
-- Para comprobar un agente: `cursor-agent -p --trust --output-format stream-json "Usa el subagente X"` y revisar `model` en la llamada `taskToolCall`.
+Así un modelo nuevo entra sin editar el paquete. Las versiones se comparan quitando los sufijos de fecha y los corchetes. Dentro de un nivel, entre variantes del mismo modelo gana la de esfuerzo más bajo (`fast` y `low`, luego `medium`, sin sufijo, `high`, `xhigh` y `max`); entre modelos de capacidad, la versión más alta. El pesado se elige primero. El estándar es el siguiente modelo de capacidad de otra base, o el mismo que el pesado si no hay otro. Con empate, vale el orden en que la herramienta lista los modelos.
 
-**Claude Code** (verificado con 2.1.322, plan Pro)
-- No existe un comando que liste los modelos. Se ofrecen los alias `opus`, `sonnet` y `haiku` si `claude auth status` muestra una sesión activa, limitados por `availableModels` de los ajustes de usuario, proyecto y local cuando estén definidos (Claude Code combina esas listas; la lista gestionada por el administrador **no se lee**). Un nombre completo (`claude-opus-…`) escrito a mano se conserva en los `apply` posteriores, con un aviso si no figura en la lista. **No se filtra por plan** (solo se verificó Pro): la propuesta muestra el plan detectado y, si no incluye `opus`, puede cambiarse con `--set concept-developer=sonnet`.
-- Los alias son válidos en el frontmatter: el resultado de `claude -p --output-format stream-json --verbose` incluye en `modelUsage` los modelos utilizados.
-- Un nombre desconocido **sí falla** (error 404 al invocar al agente).
-- `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` **no sobrescribió** `model: opus` del frontmatter en esa versión.
+- **Segunda opinión:** `pr-second-reviewer` recibe un proveedor distinto del de `pr-reviewer`. Si la herramienta no ofrece otro, recibe otro modelo de la misma herramienta y la salida lo dice.
+- **Orquestador:** va en el nivel ligero en las cuatro herramientas. `/configure-models` lo recomienda en todas, pero solo Claude Code lo escribe en la skill (ver [El modelo del orquestador](#el-modelo-del-orquestador)).
 
-**Codex** (**no verificado con un Codex real**: no estaba instalado)
-- Lista de modelos: `codex debug models` y, si falla, `~/.codex/models_cache.json` (o `$CODEX_HOME`). El lector acepta una lista o un objeto con `models` y reconoce `slug`, `id` o `model`. Los fixtures de las pruebas son manuales y los patrones de nivel (`gpt-N-codex`, `…-mini`) son una hipótesis. Se recomienda revisar la propuesta antes de aceptarla.
-- Se escribe `model = "…"` en `.codex/agents/<agente>.toml`, a continuación de `name`. Según su documentación, es la clave que Codex lee como modelo del agente; no se ha comprobado.
+Particularidades por herramienta, solo donde cambian cómo se escribe el modelo o el esfuerzo:
+
+- **opencode** (verificado con 1.19.6 y 2.4.2): el modelo va como `proveedor/modelo`, en `--set`, `--models` y `model:`. El esfuerzo no se escribe: solo va como sufijo `modelo#variante`. Aquí el proveedor es el prefijo del modelo, así que `proveedor/*` en la clave de excluidos vale solo en opencode.
+- **Cursor** (verificado con `cursor-agent` 2026.11.11): el nombre exacto de la lista es válido en el frontmatter. El esfuerzo va en el nombre del modelo, así que se elige con `--set`.
+- **Claude Code** (verificado con 2.1.322): los alias `opus`, `sonnet` y `haiku` son válidos en el frontmatter, y el esfuerzo se escribe en `effort:`.
+- **Codex** (**no verificado con un Codex real**): el modelo va en `model = "…"` y el esfuerzo en `model_reasoning_effort`, a continuación de `name` en `.codex/agents/<agente>.toml`.
+
+## Modelos excluidos
+
+La clave global `excluded` de [agent-profiles.json](../.apm/skills/configure-models/assets/agent-profiles.json) lista los modelos que no quieres usar. Admite ids exactos y, en opencode, `proveedor/*`. La lista llega vacía.
+
+- Un modelo excluido no se propone ni se aplica en ningún nivel, ni como revisor ni como orquestador, aunque su proveedor tenga base de transferencia declarada.
+- `--set` con un modelo excluido falla y dice por qué.
+- Un modelo excluido que estaba guardado se sustituye por la propuesta en el siguiente `apply`, y la salida lo dice.
+- Para trabajar solo con modelos locales, excluye los proveedores remotos: en opencode, con `proveedor/*`; en Cursor, Claude Code y Codex, con ids exactos, porque allí el proveedor no es el prefijo del modelo. Si todos los modelos están excluidos, todos los agentes heredan el del chat y las notas lo dicen.
+- Se espera que `apm install` y `apm update` repongan el perfil, así que hay que volver a editar la clave tras cada actualización. Es el comportamiento esperado; no se ha comprobado en este cambio.

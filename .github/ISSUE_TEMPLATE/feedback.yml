@@ -1,12 +1,12 @@
 name: Feedback del paquete
-description: Reporta un fallo o mejora de delivery-workflow con evidencia de Langfuse local
+description: Reporta un fallo o mejora de delivery-workflow con evidencia de Phoenix local
 title: "Report package feedback"
 labels: ["feedback"]
 body:
   - type: markdown
     attributes:
       value: |
-        Feedback del paquete hacia `venturars/delivery-workflow`. Preferible generar el borrador con la skill `report-feedback` (Langfuse local). Sin pegar la transcripción completa del chat ni secretos.
+        Feedback del paquete hacia `venturars/delivery-workflow`. Preferible generar el borrador con la skill `report-feedback` (Phoenix local). Sin pegar la transcripción completa del chat ni secretos.
   - type: textarea
     id: expected
     attributes:
@@ -60,4 +60,4 @@ body:
     id: notes
     attributes:
       label: Notas
-      description: Traza Langfuse (id), issue de origen u otros datos útiles. Sin secretos.
+      description: Traza de Phoenix (id), issue de origen u otros datos útiles. Sin secretos.

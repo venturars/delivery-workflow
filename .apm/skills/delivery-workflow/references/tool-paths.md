@@ -45,9 +45,12 @@ Ejemplos frecuentes:
 ## Subagentes en segundo plano y continuar sesión
 
 - **Segundo plano:** opencode 2.x y Cursor pueden lanzar un subagente y avisar al terminar; el orquestador cierra el turno y espera el aviso (no uses `sleep` para esperar).
-- **Continuar** `concept-developer`, `concept-tester` o `repo-reader` cuando la herramienta lo permita; los revisores de PR y `code-developer` / `code-tester` van siempre en sesión nueva.
+- **Qué se continúa:** `code-developer` entre rondas de código de la misma issue, si desde su última ronda no se llamó a `concept-developer`, la huella es la misma y la sesión anterior está disponible; `concept-developer`, `concept-tester` y `repo-reader` cuando la herramienta lo permita. `code-tester`, `pr-reviewer`, `pr-second-reviewer` y `pr-judge` se abren siempre en sesión nueva.
+- **Cuándo se abre `code-developer` nuevo:** en la primera ronda, en otra pasada, en un chat nuevo, si cambió la huella, si desde su última ronda se llamó a `concept-developer` (pasos 2.5, 3.7 o 4.3 de «Ciclo completo») o si la sesión anterior no responde o la herramienta no permite continuarla. La huella es la de la parte de arriba de la issue: no cambia cuando `concept-developer` precisa la spec, el plan o las tasks, por eso no basta para saber si el `code-developer` leyó la spec vigente.
 - **OpenCode — continuar con `prompt` nuevo:** herramienta `subagent` con `agent`, `sessionID` y `prompt` (no uses `subagent_type` ni `resume` de Cursor).
-- **Cursor / Claude Code:** sigue la API de subagentes de tu herramienta; detalle en su documentación.
+- **Claude Code:** continúa el subagente con `SendMessage` y su id o nombre en `to`, o pidiendo que continúe el trabajo anterior; el id lo devuelve la llamada `Agent`.
+- **Cursor:** continúa con el `agentId` que devolvió la llamada anterior (`resume` en `Task`, o «Resume agent <agentId> …» en el chat).
+- **Codex:** abre una sesión nueva en cada ronda: su documentación no documenta cómo continuar un subagente completado.
 
 ## Config de usuario del MCP
 

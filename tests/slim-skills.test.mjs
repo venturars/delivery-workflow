@@ -13,8 +13,8 @@ test("delivery-workflow/SKILL.md pesa menos de 21762 bytes", () => {
   assert.ok(statSync(at(".apm/skills/delivery-workflow/SKILL.md")).size < 21762);
 });
 
-test("las skills se acortan en su propio SKILL.md, sin mandar su texto a references", () => {
-  // Se recorta prosa, no se mueve: cada SKILL.md conserva sus secciones.
+test("las skills se acortan en su propio SKILL.md; el detalle de las compuertas sí va a references/gates.md", () => {
+  // Se recorta prosa, no se mueve: cada SKILL.md conserva sus secciones. gates.md es el detalle nuevo de Validación.
   for (const moved of [
     "delivery-workflow/references/cycle-close.md",
     "delivery-workflow/references/encargo.md",
@@ -54,13 +54,26 @@ test("los revisores de PR siguen con su fichero de reporte, fuera del forge", ()
   assert.match(read(".apm/skills/review-pr/SKILL.md"), /no se publican en el forge ni se copian al repositorio/);
 });
 
-test("code-tester ejecuta el test dirigido en cada task y la suite y el linter una sola vez", () => {
+test("code-tester ejecuta solo su test dirigido y ya no lanza las comprobaciones", () => {
+  // Escenario 6: el code-tester escribe sus tests y ejecuta solo los dirigidos; las comprobaciones las lanza el orquestador.
   const tester = read(".apm/agents/code-tester.agent.md");
-  assert.match(tester, /Mientras trabajas cada task, ejecuta solo su test dirigido \(el fichero o el nombre del test\), no la suite completa ni el linter/);
-  assert.match(tester, /al terminar, ejecuta una sola vez la suite completa con el comando del plan/);
+  assert.match(tester, /Mientras trabajas cada task, ejecuta solo su test dirigido \(el fichero o el nombre del test\), no la suite completa\./);
+  assert.match(tester, /la suite completa, el linter, el formateador y las fronteras ya no los lanzas tú, los lanza el orquestador con `checks\.mjs run` \(contrato en `delivery-workflow\/references\/checks\.md`\)/);
+  assert.match(tester, /sin comandos en `AGENTS.md`, ejecuta una sola vez la suite completa con el comando del plan/);
   assert.match(tester, /en el ciclo lite, su única ronda/);
   assert.match(tester, /localiza el pasaje con `grep -n` y lee solo su rango con `sed -n` o con `read` \(`offset` y `limit`\); no vuelques ficheros enteros con `cat`/);
-  assert.match(read(".apm/skills/delivery-workflow/references/flows.md"), /esa ronda es el cierre del bloque de código: ejecuta ahí, una sola vez, la suite completa y el linter/);
+  assert.match(read(".apm/skills/delivery-workflow/references/flows.md"), /esa ronda es el cierre del bloque de código: como en el ciclo completo, `checks\.mjs run --baseline <tmp>\/delivery-<N>-r0-1\/checks-baseline\.json` antes y `checks\.mjs run --baseline <tmp>\/delivery-<N>-r0-1\/checks-baseline\.json --only tests` después; con `fail`, no se lanza y la ronda falla con las comprobaciones del script/);
+});
+
+test("review-pr sin checks que decidan comprueba en local y con fail para sin agentes", () => {
+  // Escenario 7: con el HEAD en el commit de la pull request, el script antes de los revisores.
+  const review = read(".apm/skills/review-pr/SKILL.md");
+  assert.match(
+    review,
+    /Si el `HEAD` de la copia local \(`git rev-parse HEAD`\) es el commit de la pull request \(el `Commit:` de `status`\), lanza antes de los revisores `node "<carpeta de la skill delivery-workflow>\/scripts\/checks\.mjs" run`, sin cambiar de rama/,
+  );
+  assert.match(review, /con `fail`, enseña el comando que falló con las líneas que devuelve el script y para sin lanzar los agentes, como el corte de \[Checks en rojo\]\(#checks-en-rojo\)/);
+  assert.match(review, /Si la copia está en otro commit, di «sin CI y sin comprobación local» y sigue como con `verde`/);
 });
 
 test("concept-tester lee por rangos y no ejecuta la suite", () => {

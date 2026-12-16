@@ -1,0 +1,19 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "__TRANSCRIPT_PATH__",
+  "cwd": "__CWD__",
+  "scratchpad_dir": "__SCRATCHPAD_DIR__",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "acceptEdits",
+  "agent_id": "a00000000000000aa",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "__AGENT_TRANSCRIPT_PATH__",
+  "last_assistant_message": "4 + 5 es 9.",
+  "background_tasks": [],
+  "session_crons": []
+}

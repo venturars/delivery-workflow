@@ -1,4 +1,4 @@
-// Correlación de Langfuse: una traza por sesión del orquestador, un span por subagente con duration_ms,
+// Correlación: una traza por sesión del orquestador, un span por subagente con duration_ms,
 // y el adaptador de Claude callado dentro de Cursor.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,12 +6,17 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { agentSpanIdFor, correlate, rootSpanIdFor, traceIdFor } from "../.apm/skills/setup-langfuse/scripts/telemetry/correlation.mjs";
-import { buildOtlpExport } from "../.apm/skills/setup-langfuse/scripts/telemetry/otlp.mjs";
-import { sendTelemetry } from "../.apm/skills/setup-langfuse/scripts/telemetry/send.mjs";
-import { handleClaude } from "../.apm/skills/setup-langfuse/scripts/telemetry/adapters/claude.mjs";
-import { mapClaudePayload } from "../.apm/skills/setup-langfuse/scripts/telemetry/adapters/claude.mjs";
-import { mapCursorPayload } from "../.apm/skills/setup-langfuse/scripts/telemetry/adapters/cursor.mjs";
+import { agentSpanIdFor, correlate, rootSpanIdFor, traceIdFor } from "../.apm/skills/setup-phoenix/scripts/telemetry/correlation.mjs";
+import { buildOtlpExport } from "../.apm/skills/setup-phoenix/scripts/telemetry/otlp.mjs";
+import { sendTelemetry } from "../.apm/skills/setup-phoenix/scripts/telemetry/send.mjs";
+import { handleClaude } from "../.apm/skills/setup-phoenix/scripts/telemetry/adapters/claude.mjs";
+import { mapClaudePayload } from "../.apm/skills/setup-phoenix/scripts/telemetry/adapters/claude.mjs";
+import { mapCursorPayload } from "../.apm/skills/setup-phoenix/scripts/telemetry/adapters/cursor.mjs";
+import { firstSpan } from "./fixtures/phoenix/decode-otlp.mjs";
+
+// El interruptor también se lee de process.env: los tests parten sin él.
+delete process.env.PHOENIX_COLLECTOR_ENDPOINT;
+const ENV = "PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:9\n";
 
 function project() {
   return mkdtempSync(join(tmpdir(), "correlation-"));
@@ -26,7 +31,7 @@ function attrOf(span, key) {
   return a ? a.value.intValue ?? a.value.doubleValue ?? a.value.stringValue : undefined;
 }
 
-test("un traceId por sesión raíz", () => {
+test("traza por sesión y span por subagente", () => {
   const dir = project();
   const root = correlate({ tool: "claude", harnessEvent: "SessionStart", sessionId: "main" }, dir);
   const tool = correlate({ tool: "claude", harnessEvent: "PostToolUse", sessionId: "main", observationType: "TOOL" }, dir);
@@ -60,11 +65,11 @@ test("duration_ms del subagente", () => {
   assert.equal(stop.durationMs, 90_000);
   assert.equal(stop.startTimeMs, T);
 
-  const span = spanOf(buildOtlpExport({ ...stop, observationType: "AGENT" }));
+  const span = spanOf(buildOtlpExport(stop));
   assert.equal(span.startTimeUnixNano, String(BigInt(T) * 1_000_000n));
   assert.equal(span.endTimeUnixNano, String(BigInt(T + 90_000) * 1_000_000n));
   assert.equal(span.traceId, traceIdFor("s"));
-  assert.equal(Number(attrOf(span, "langfuse.observation.metadata.duration_ms")), 90_000);
+  assert.equal(Number(attrOf(span, "metadata.duration_ms")), 90_000);
 
   // Sin arranque registrado, la duración del harness fija el inicio hacia atrás.
   const fromHarness = spanOf(buildOtlpExport({ tool: "claude", durationMs: 5000, endTimeMs: T }));
@@ -73,10 +78,10 @@ test("duration_ms del subagente", () => {
 
 test("sendTelemetry aplica la correlación y no envía el arranque", async () => {
   const dir = project();
-  writeFileSync(join(dir, ".env"), "LANGFUSE_HOST=http://127.0.0.1:9\nLANGFUSE_PUBLIC_KEY=pk-lf-x\nLANGFUSE_SECRET_KEY=sk-lf-y\n");
+  writeFileSync(join(dir, ".env"), ENV);
   const bodies = [];
   const fetchImpl = async (_url, init) => {
-    bodies.push(JSON.parse(init.body));
+    bodies.push(firstSpan(init.body));
     return { ok: true, status: 200, text: async () => "" };
   };
   const start = await sendTelemetry({ tool: "claude", harnessEvent: "SubagentStart", sessionId: "s", parentSpanKey: "a1" }, { cwd: dir, fetchImpl });
@@ -85,12 +90,17 @@ test("sendTelemetry aplica la correlación y no envía el arranque", async () =>
   await sendTelemetry({ tool: "claude", harnessEvent: "SubagentStop", sessionId: "s", parentSpanKey: "a1", subagent: "code-tester" }, { cwd: dir, fetchImpl });
   await sendTelemetry({ tool: "claude", harnessEvent: "Stop", sessionId: "s" }, { cwd: dir, fetchImpl });
   assert.equal(bodies.length, 2);
-  assert.equal(spanOf(bodies[0]).traceId, spanOf(bodies[1]).traceId);
+  assert.equal(bodies[0].traceId, bodies[1].traceId);
+  assert.equal(bodies[0].traceId, traceIdFor("s"));
+  assert.equal(bodies[0].spanId, agentSpanIdFor("s", "a1"));
+  assert.equal(bodies[0].parentSpanId, rootSpanIdFor("s"));
+  assert.equal(bodies[0].attributes["metadata.subagent"], "code-tester");
+  assert.ok(bodies[0].attributes["metadata.duration_ms"] >= 0, "el span del subagente lleva duración");
 });
 
 test("el adaptador de Claude calla dentro de Cursor", async () => {
   const dir = project();
-  writeFileSync(join(dir, ".env"), "LANGFUSE_HOST=http://127.0.0.1:9\nLANGFUSE_PUBLIC_KEY=pk-lf-x\nLANGFUSE_SECRET_KEY=sk-lf-y\n");
+  writeFileSync(join(dir, ".env"), ENV);
   let calls = 0;
   const fetchImpl = async () => {
     calls += 1;
@@ -109,9 +119,9 @@ test("los adaptadores dan la clave del subagente que usa la correlación", () =>
   assert.equal(mapCursorPayload({ hook_event_name: "subagentStart", conversation_id: "c", subagent_id: "sub", parent_conversation_id: "c" }).parentSpanKey, "sub");
 });
 
-test("handleClaude envía usage_details desde la transcripción cuando el hook no trae tokens", async () => {
+test("handleClaude envía los tokens de la transcripción cuando el hook no los trae", async () => {
   const dir = project();
-  writeFileSync(join(dir, ".env"), "LANGFUSE_HOST=http://127.0.0.1:9\nLANGFUSE_PUBLIC_KEY=pk-lf-x\nLANGFUSE_SECRET_KEY=sk-lf-y\n");
+  writeFileSync(join(dir, ".env"), ENV);
   const assistantLine = JSON.stringify({
     message: {
       role: "assistant",
@@ -125,7 +135,7 @@ test("handleClaude envía usage_details desde la transcripción cuando el hook n
 
   const bodies = [];
   const fetchImpl = async (_url, init) => {
-    bodies.push(JSON.parse(init.body));
+    bodies.push(firstSpan(init.body));
     return { ok: true, status: 200, text: async () => "" };
   };
 
@@ -135,11 +145,9 @@ test("handleClaude envía usage_details desde la transcripción cuando el hook n
   );
   assert.equal(stop.sent, true);
   assert.equal(bodies.length, 1);
-  const stopUsage = JSON.parse(String(attrOf(spanOf(bodies[0]), "langfuse.observation.usage_details")));
-  assert.equal(stopUsage.input, 12);
-  assert.equal(stopUsage.output, 3);
-  assert.equal(stopUsage.cache_read, 1);
-  assert.equal(stopUsage.cache_write, 2);
+  assert.equal(bodies[0].attributes["gen_ai.usage.input_tokens"], 12);
+  assert.equal(bodies[0].attributes["gen_ai.usage.output_tokens"], 3);
+  assert.ok(!Object.keys(bodies[0].attributes).some((k) => /cache|cost/i.test(k)), "solo tokens de entrada y salida, sin coste");
 
   const subStop = await handleClaude(
     {
@@ -153,7 +161,6 @@ test("handleClaude envía usage_details desde la transcripción cuando el hook n
   );
   assert.equal(subStop.sent, true);
   assert.equal(bodies.length, 2);
-  const subUsage = JSON.parse(String(attrOf(spanOf(bodies[1]), "langfuse.observation.usage_details")));
-  assert.equal(subUsage.input, 12);
-  assert.equal(subUsage.output, 3);
+  assert.equal(bodies[1].attributes["gen_ai.usage.input_tokens"], 12);
+  assert.equal(bodies[1].attributes["gen_ai.usage.output_tokens"], 3);
 });

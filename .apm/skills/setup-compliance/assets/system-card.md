@@ -34,7 +34,7 @@ Fuente: <ruta del manifiesto o entrevista (AAAA-MM-DD)>
 
 ## Evaluación
 
-<!-- Cómo se mide que funciona: pruebas, métricas y supervisión humana. Si `detect` informa de `traceMonitoring` (monitoreo local con Langfuse), menciona aquí el registro local de trazas y cita su fuente sin copiar secretos; es una descripción para revisar, no una afirmación de conformidad. -->
+<!-- Cómo se mide que funciona: pruebas, métricas y supervisión humana. Si `detect` informa de `traceMonitoring` (monitoreo local con Phoenix), menciona aquí el registro local de trazas, sus límites conocidos (sin autenticación y acceso solo desde `127.0.0.1`; licencia Elastic 2.0; descarga de PyPI en la primera ejecución) y la retención de 30 días, y cita su fuente sin copiar secretos; es una descripción para revisar, no una afirmación de conformidad. -->
 
 Fuente: <ruta del fichero o entrevista (AAAA-MM-DD)>
 

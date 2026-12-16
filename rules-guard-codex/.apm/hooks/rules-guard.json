@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch|spawn_agent)$",
+        "hooks": [{ "type": "command", "command": "node ./scripts/rules-guard-codex.mjs", "timeout": 10 }]
+      }
+    ]
+  }
+}

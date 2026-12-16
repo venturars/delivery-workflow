@@ -46,6 +46,34 @@ Límites que debes decir:
 - Sin el MCP (necesita Node 24 o superior), di que no pudiste leer la regla y no propongas base.
 - Esta base es la de la ley. opencode aplica su propia regla de región y puede rechazar un modelo que la ley permite: el error de opencode es el que manda al arrancar el agente.
 
+#### Niveles y regla general
+
+Un solo criterio por nombre vale para las cuatro herramientas (opencode, Cursor, Claude Code y Codex). Está en `classify` de `assets/agent-profiles.json`; el script no tiene reglas por herramienta para clasificar por nivel. La distinción de familias de la segunda opinión en Cursor sí usa el nombre de la herramienta.
+
+- **Ligero**: el nombre trae una señal de velocidad (`flash`, `mini`, `haiku`, `lite`, `nano` o `fast`) o termina en `low`. El token se compara entero: `gemini` no lleva `mini`.
+- **Capacidad** (pesado, estándar y segunda opinión): el nombre trae una versión, o es un alias de la herramienta (`opus` y `sonnet` en Claude Code; `haiku` cae en ligero por su señal), y no trae señal de velocidad ni un uso que no sea chat (incrustación, audio, imagen, moderación). Un nombre de uso que no es chat no entra en ningún nivel de capacidad, aunque traiga versión.
+- Las versiones se comparan sin la fecha ni los parámetros entre corchetes: dos versiones del mismo modelo no son dos modelos.
+
+Dentro de un nivel:
+
+- Entre variantes del mismo modelo gana la de esfuerzo o velocidad más baja: `fast` y `low`, luego `medium`, luego sin sufijo, y `high`, `xhigh` y `max` al final.
+- Entre modelos de capacidad gana la versión más alta.
+- El pesado se elige primero. El estándar es el siguiente modelo de capacidad de otra base; si no hay, el mismo que el pesado.
+- Con empate, vale el orden en que la herramienta lista los modelos.
+
+#### Modelos excluidos
+
+La clave global `excluded` de `assets/agent-profiles.json` lista los modelos que la persona no quiere: ids exactos y, en opencode, `proveedor/*`. Llega vacía. Un modelo excluido no se propone ni se aplica en ningún nivel, ni como revisor ni como orquestador, aunque su proveedor tenga base declarada.
+
+- `--set` con un modelo excluido falla y la salida dice por qué.
+- Un modelo excluido que estaba guardado se sustituye por la propuesta en el siguiente `apply`, y la salida lo dice.
+- Para trabajar solo con modelos locales, excluye los proveedores remotos: en opencode, con `proveedor/*` (aquí el proveedor es el prefijo del modelo); en Cursor, Claude Code y Codex, solo con ids exactos. Un proveedor local entra por la misma regla que uno remoto y necesita base declarada; no tiene prioridad.
+- Se espera que `apm install` y `apm update` repongan el perfil: vuelve a editar la clave tras cada actualización. Es el comportamiento esperado; no se ha comprobado en este cambio.
+
+#### Modelo sin encaje
+
+Un modelo detectado que no entra en ningún nivel no se propone, y `notes` lo nombra con «no encaja en ningún nivel». Si un nivel queda sin candidatos, `notes` nombra el nivel: sus agentes heredan el del chat. Esto nunca falla. Si la lista llega vacía o la detección falla, todos los agentes heredan el del chat y las notas lo dicen.
+
 #### Esfuerzo de razonamiento
 
 Un modelo grande con el esfuerzo más alto es el más lento y el que más tokens gasta, y los proveedores lo desaconsejan como punto de partida. Por eso cada nivel de agente lleva un esfuerzo en `efforts.levels` de `agent-profiles.json`, la única fuente, y nunca `xhigh` ni `max` por defecto. Para cambiarlo, edita ese archivo.
@@ -58,7 +86,14 @@ Un modelo grande con el esfuerzo más alto es el más lento y el que más tokens
 
 #### Revisión de pull requests
 
-`pr-reviewer` y `pr-second-reviewer` necesitan modelos distintos. La propuesta les da dos cuando la herramienta los ofrece. Si la persona los deja iguales o sin modelo, las `notes` lo dicen: enséñalo. No es un error: `review-pr` pregunta antes de revisar con uno solo.
+`pr-second-reviewer` recibe un proveedor distinto del de `pr-reviewer`. Si la herramienta no ofrece otro proveedor que encaje, recibe otro modelo de la misma herramienta, distinto del de `pr-reviewer`. En Cursor ese otro modelo es de **familia** distinta (`composer`, `grok`, `claude`, `gpt`), no solo otro nivel de Claude. Si no queda ninguno distinto, queda sin modelo.
+
+- Cuando usa otro modelo del mismo proveedor, `notes` lo dice y avisa: la revisión doble no cambia de proveedor. Enséñalo.
+- Si la persona deja los dos iguales o sin modelo, las `notes` lo dicen: enséñalo. No es un error: `review-pr` pregunta antes de revisar con uno solo.
+
+#### Orquestador
+
+`delivery-workflow` usa el nivel ligero en las cuatro herramientas. Es una recomendación en todas, y se escribe en la skill solo donde la herramienta lo admite (Claude Code, `where: "skill"`). En las demás (`where: "chat"`) la persona lo elige en el chat de `/delivery-workflow`: díselo así. Si la skill no lleva modelo, hereda el del chat, como hoy.
 
 #### opencode
 

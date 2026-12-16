@@ -23,6 +23,25 @@ def test_heading_path_and_headings_inside_code():
     assert [r for _, r in s] == ["Uno", "Uno > Dos"]
 
 
+def test_lines_point_to_the_range_of_each_chunk():
+    text = "# A\n\n" + "uno " * 100 + "\n\n## B\n\n" + "dos " * 600 + "\n"
+    file_chunks = chunk_file("x.md", text)
+    lines = text.splitlines(keepends=True)
+    for f in file_chunks:
+        first, last = f["lines"]
+        assert 1 <= first <= last
+        assert "".join(lines[first - 1 : last]) == f["text"], "las líneas del fichero contienen el trozo"
+    assert [f["lines"][0] for f in file_chunks] == sorted(f["lines"][0] for f in file_chunks)
+    assert file_chunks[0]["lines"] == [1, file_chunks[0]["text"].count("\n")]
+
+
+def test_lines_of_a_file_without_a_final_newline():
+    text = "# A\n\nuno\n\ndos"
+    file_chunks = chunk_file("x.md", text)
+    lines = text.splitlines(keepends=True)
+    assert "".join(lines[file_chunks[0]["lines"][0] - 1 : file_chunks[0]["lines"][1]]) == file_chunks[0]["text"]
+
+
 def test_invalid_values():
     import pytest
 

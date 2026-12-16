@@ -29,10 +29,11 @@ def _initial_root(argument: str | None) -> Path:
 
 @mcp.tool()
 def resolve_package(name: str) -> dict:
-    """Finds a package or runtime in this project's documentation index.
+    """Finds a package, a runtime or the project itself in this project's documentation index.
 
-    Returns each match with its id (ecosystem:package), the indexed version, the documentation type
-    and the filters that query_docs accepts. If it has no documentation, says why.
+    The project's own docs are indexed as project:<folder name>. Returns each match with its id
+    (ecosystem:package), the indexed version, the documentation type and the filters that
+    query_docs accepts. If it has no documentation, says why.
     Call it before query_docs.
     """
     return _lookup.resolve_package(name)
@@ -42,9 +43,15 @@ def resolve_package(name: str) -> dict:
 def query_docs(package: str, question: str, filters: dict | None = None, k: int = 4) -> dict:
     """Chunks of the official documentation of that package, in the version the project uses.
 
-    package: the id that resolve_package returns (ecosystem:package). question: in English, one per
-    API decision and with the exact API name. filters: optional, only the ones resolve_package
-    returned (for example {"symbols": "asyncio.timeout"} or {"deprecated": false}).
+    package: the id that resolve_package returns (ecosystem:package; project:<folder name> for the
+    project's own docs). question: in English, one per API decision and with the exact API name.
+    filters: optional, only the ones resolve_package returned (for example {"symbols":
+    "asyncio.timeout"} or {"deprecated": false}).
+    Each result carries source and lines (first and last line of the chunk), so you can read exactly
+    that range of the file. For .rst files of the project package lines is null (the indexed text is a
+    conversion, not the file): locate the passage with grep -n on source. For the project package, a result with stale: true means the file changed
+    after indexing: read the current file around that heading instead of trusting the text. A file
+    deleted after indexing is left out of the results and notes says so.
     Check that the first chunk names the API you asked about; if not, ask again with the exact name.
     """
     return _lookup.query_docs(package, question, filters, k)

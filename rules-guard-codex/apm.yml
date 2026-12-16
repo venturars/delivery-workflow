@@ -1,0 +1,6 @@
+name: delivery-workflow-rules-guard-codex
+version: "0.0.0"
+description: Hook PreToolUse de Codex que rechaza las llamadas que rompen las reglas del flujo de delivery-workflow. Lo instala delivery-workflow como dependencia y solo llega a codex. Las reglas son una copia de rules-guard-claude.
+author: Ventura Rodríguez
+repository: https://github.com/venturars/delivery-workflow
+targets: [codex]

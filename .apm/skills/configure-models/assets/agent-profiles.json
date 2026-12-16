@@ -6,24 +6,61 @@
     "light": "Ligero: el más rápido y barato.",
     "second": "Segunda opinión: uno capaz y distinto del primer revisor."
   },
+  "classify": {
+    "light": {
+      "why": "Señales de velocidad en el nombre: el modelo entra en el nivel ligero. Se compara el token entero, no una parte del nombre («gemini» no lleva «mini»).",
+      "tokens": [
+        "flash",
+        "mini",
+        "haiku",
+        "lite",
+        "nano",
+        "fast"
+      ]
+    },
+    "lowEffortSuffix": {
+      "why": "Un nombre que termina en esfuerzo bajo es una variante ligera del modelo.",
+      "tokens": [
+        "low"
+      ]
+    },
+    "notChat": {
+      "why": "Usos que no son chat (incrustación, audio, imagen, moderación): no entran en ningún nivel de capacidad.",
+      "tokens": [
+        "embed",
+        "embedding",
+        "whisper",
+        "tts",
+        "audio",
+        "image",
+        "moderation",
+        "realtime",
+        "transcribe"
+      ]
+    }
+  },
+  "excluded": {
+    "why": "Modelos que la persona no quiere que se propongan ni se apliquen, aunque su proveedor tenga base de transferencia. Admite ids exactos y, en opencode, «proveedor/*». La lista llega vacía.",
+    "models": []
+  },
   "efforts": {
     "why": "Los proveedores desaconsejan el esfuerzo más alto como punto de partida: es el más lento y el que más tokens gasta. Por eso ningún nivel lleva xhigh ni max por defecto; quien lo quiera lo sube aquí.",
     "levels": {
       "heavy": {
-        "level": "high",
-        "why": "Razona a fondo, sin pagar el coste de xhigh: un fallo aquí se repite en todas las rondas."
+        "level": "medium",
+        "why": "Razonamiento medio por defecto: un fallo aquí se repite en todas las rondas. Si hace falta más, se sube aquí."
       },
       "standard": {
-        "level": "medium",
-        "why": "Equilibrio entre calidad, tokens y tiempo para escribir código y tests a partir de una spec clara."
+        "level": "low",
+        "why": "Razonamiento bajo: escribir código y tests a partir de una spec clara no necesita razonar más."
       },
       "light": {
         "level": "low",
         "why": "Tareas acotadas: razonar más solo añade espera."
       },
       "second": {
-        "level": "high",
-        "why": "Segunda opinión capaz: razona como el primer revisor, con otro modelo."
+        "level": "medium",
+        "why": "Segunda opinión con razonamiento medio: basta para ver fallos que el primer revisor no ve, con otro modelo."
       }
     }
   },
@@ -77,7 +114,7 @@
   },
   "skills": {
     "delivery-workflow": {
-      "tier": "standard",
+      "tier": "light",
       "effort": "low",
       "why": "Orquesta el ciclo: lanza scripts, rellena plantillas y decide el paso siguiente, y cada paso relee el chat. No escribe código ni la spec completa: un modelo rápido acorta cada paso."
     }
@@ -89,32 +126,6 @@
       "extension": "md",
       "providers": true,
       "stripSkills": true,
-      "patterns": {
-        "heavy": [
-          "/(.*/)?claude-[^/]*opus[^/]*$",
-          "/(.*/)?gpt-[\\d.]+-codex$",
-          "/(.*/)?gpt-[\\d.]+$",
-          "/(.*/)?claude-[^/]*sonnet[^/]*$"
-        ],
-        "standard": [
-          "/(.*/)?claude-[^/]*sonnet[^/]*$",
-          "/(.*/)?gpt-[\\d.]+-codex$",
-          "/(.*/)?gpt-[\\d.]+$",
-          "/(.*/)?claude-[^/]*opus[^/]*$"
-        ],
-        "light": [
-          "/(.*/)?claude-[^/]*haiku[^/]*$",
-          "/.*(^|[-_./])mini($|[-_.])",
-          "/(.*/)?gemini-[^/]*flash[^/]*$",
-          "/(.*/)?claude-[^/]*sonnet[^/]*$"
-        ],
-        "second": [
-          "/(.*/)?gpt-[\\d.]+-codex$",
-          "/(.*/)?gpt-[\\d.]+$",
-          "/(.*/)?claude-[^/]*sonnet[^/]*$",
-          "/(.*/)?claude-[^/]*opus[^/]*$"
-        ]
-      },
       "noEffort": "opencode solo admite el esfuerzo como sufijo del modelo (modelo#variante), sin validar que la variante exista: no se escribe."
     },
     "cursor": {
@@ -122,30 +133,7 @@
       "vendor": "Anysphere (Cursor)",
       "agentsDir": ".cursor/agents",
       "extension": "md",
-      "patterns": {
-        "heavy": [
-          "^claude-.*opus",
-          "^gpt-5(\\.\\d+)?-high$",
-          "^composer"
-        ],
-        "standard": [
-          "^claude-.*sonnet",
-          "^gpt-5(\\.\\d+)?$",
-          "^composer"
-        ],
-        "light": [
-          "^claude-.*haiku",
-          "(^|[-_.])mini($|[-_.])",
-          "^composer"
-        ],
-        "second": [
-          "^gpt-5(\\.\\d+)?-high$",
-          "^gpt-5(\\.\\d+)?$",
-          "^claude-.*sonnet",
-          "^claude-.*opus",
-          "^composer"
-        ]
-      },
+      "distinctBy": "family",
       "noEffort": "Cursor fija el esfuerzo en el nombre del modelo, no en un campo del agente: elígelo con --set."
     },
     "claude": {
@@ -155,41 +143,42 @@
       "extension": "md",
       "disallowedTools": {
         "why": "Candidatas: herramientas integradas que los agentes del ciclo no usan. Claude Code carga el esquema de cada una en cada llamada del subagente; bloquearlas ahorra unos 16.000 tokens por llamada. apply quita las que nombra el cuerpo del agente o una skill que precarga. NotebookEdit no está: un proyecto con notebooks puede necesitarla. Solo en Claude Code: opencode envía al proveedor los campos del frontmatter que no conoce.",
-        "agents": ["concept-developer", "code-developer", "code-tester", "concept-tester"],
-        "tools": ["Task", "Agent", "Artifact", "ArtifactComments", "ArtifactData", "CronCreate", "CronDelete", "CronList", "DesignSync", "EnterWorktree", "ExitWorktree", "ListAgents", "Monitor", "PushNotification", "RemoteTrigger", "ReportFindings", "ScheduleWakeup", "SendMessage", "TaskStop", "Workflow", "EnterPlanMode", "ExitPlanMode"]
+        "agents": [
+          "concept-developer",
+          "code-developer",
+          "code-tester",
+          "concept-tester"
+        ],
+        "tools": [
+          "Task",
+          "Agent",
+          "Artifact",
+          "ArtifactComments",
+          "ArtifactData",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "DesignSync",
+          "EnterWorktree",
+          "ExitWorktree",
+          "ListAgents",
+          "Monitor",
+          "PushNotification",
+          "RemoteTrigger",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "TaskStop",
+          "Workflow",
+          "EnterPlanMode",
+          "ExitPlanMode"
+        ]
       },
       "aliases": [
         "opus",
         "sonnet",
         "haiku"
       ],
-      "patterns": {
-        "heavy": [
-          "^opus$",
-          "^claude-.*opus",
-          "^sonnet$",
-          "^claude-.*sonnet"
-        ],
-        "standard": [
-          "^sonnet$",
-          "^claude-.*sonnet",
-          "^opus$",
-          "^claude-.*opus",
-          "^haiku$"
-        ],
-        "light": [
-          "^haiku$",
-          "^claude-.*haiku",
-          "^sonnet$",
-          "^claude-.*sonnet"
-        ],
-        "second": [
-          "^sonnet$",
-          "^claude-.*sonnet",
-          "^opus$",
-          "^claude-.*opus"
-        ]
-      },
       "effort": {
         "key": "effort"
       },
@@ -200,25 +189,6 @@
       "vendor": "OpenAI",
       "agentsDir": ".codex/agents",
       "extension": "toml",
-      "patterns": {
-        "heavy": [
-          "^gpt-[\\d.]+-codex$",
-          "^gpt-[\\d.]+$"
-        ],
-        "standard": [
-          "^gpt-[\\d.]+-codex$",
-          "^gpt-[\\d.]+$"
-        ],
-        "light": [
-          "(^|[-_.])mini($|[-_.])",
-          "^gpt-[\\d.]+-codex$",
-          "^gpt-[\\d.]+$"
-        ],
-        "second": [
-          "^gpt-[\\d.]+$",
-          "^gpt-[\\d.]+-codex$"
-        ]
-      },
       "effort": {
         "key": "model_reasoning_effort"
       }
