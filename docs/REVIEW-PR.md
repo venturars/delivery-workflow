@@ -23,7 +23,7 @@ En Codex es `$review-pr`. También puedes pedirla a [`/delivery-workflow`](../RE
 
 ## Checks
 
-La revisión empieza por los checks: los de GitHub Actions o los del pipeline de GitLab. Si alguien sube cambios antes de que empiecen los agentes, vuelve a leerlos.
+La revisión empieza por los checks: los de GitHub Actions o los del pipeline de GitLab. Si alguien sube cambios antes de que empiecen los agentes, vuelve a leerlos. Cuando los checks y las comprobaciones locales permiten seguir, `review-pr` consulta SonarQube local antes de lanzar los agentes. Si encuentra problemas graves en líneas añadidas, muestra la lista y para; solo sigue si lo pides, y publicar una advertencia en la pull request de otra persona requiere confirmación. Sin graves, pasa hasta 30 problemas restantes a los encargos de los agentes. Si SonarQube no está disponible, informa del motivo y continúa.
 
 | Estado | Qué pasa |
 |---|---|

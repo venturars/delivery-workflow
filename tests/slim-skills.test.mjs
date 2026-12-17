@@ -46,6 +46,29 @@ test("review-pr se lanza siempre en un chat nuevo", () => {
   assert.match(skill, /«revisa la PR N» en un chat nuevo/);
 });
 
+test("review-pr integra el gate de SonarQube entre los checks y los agentes, con sus límites", () => {
+  const review = read(".apm/skills/review-pr/SKILL.md");
+  // Ubicación estructural: párrafo propio después de «Mirar los checks» y antes de «Revisar con los agentes».
+  const checks = review.indexOf("2. **Mirar los checks**");
+  const agents = review.indexOf("3. **Revisar con los agentes**");
+  const sonar = review.indexOf("**SonarQube.**");
+  assert.ok(checks !== -1, "existe el paso de los checks");
+  assert.ok(agents !== -1, "existe el paso de los agentes");
+  assert.ok(sonar !== -1, "existe el párrafo de SonarQube");
+  assert.ok(checks < sonar && sonar < agents, "el paso va entre los checks y los agentes");
+  assert.match(review.slice(sonar, agents), /gate --base BASE --head COMMIT/, "lanza gate con la base y el commit de status");
+  // Texto: con `blocking`, enseña la lista y para antes de lanzar los agentes.
+  const paso = review.slice(sonar, agents);
+  assert.match(paso, /Con `blocking`, enseña la lista y para antes de los agentes/, "con blocking, enseña la lista y para antes de lanzar los agentes");
+  assert.match(paso, /solo sigue si la persona lo pide, y lo indica en el resumen/, "solo sigue a petición de la persona, y el resumen lo indica");
+  // Texto: sin graves, `other` va a los tres encargos bajo «Sonar ya encontró», con tope y recuento.
+  assert.match(paso, /Sin graves, pasa hasta 30 problemas de `other` a los tres encargos bajo «Sonar ya encontró»/, "other en los tres encargos bajo «Sonar ya encontró», hasta 30");
+  assert.match(paso, /contando los omitidos/, "cuenta los omitidos");
+  // Límites: el fichero sigue por debajo del techo y sin carpeta de referencias nueva.
+  assert.ok(statSync(at(".apm/skills/review-pr/SKILL.md")).size < 16268, "menos de 16 268 bytes");
+  assert.ok(!existsSync(at(".apm/skills/review-pr/references")), "sin review-pr/references/");
+});
+
 test("los revisores de PR siguen con su fichero de reporte, fuera del forge", () => {
   // El reporte en la issue es solo del ciclo; la revisión de la PR de otra persona no publica nada sin su sí.
   for (const name of ["pr-reviewer", "pr-second-reviewer", "pr-judge"]) {

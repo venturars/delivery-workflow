@@ -52,7 +52,7 @@ test("los prompts del repositorio están al día", () => {
     assert.match(text, new RegExp(`la skill \`${name}\``));
     assert.equal(text, skills.get(name), `${name}: igual que el generador`);
   }
-  assert.equal(skills.size, 42);
+  assert.equal(skills.size, 43);
   const prompts = readdirSync(join(root, PROMPTS_PATH)).filter((f) => f.endsWith(".prompt.md"));
   assert.equal(prompts.length, skills.size);
 });

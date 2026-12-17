@@ -62,6 +62,7 @@ Tras instalar, mejora el resultado:
 | `/setup-phoenix`, `/start-phoenix`, `/stop-phoenix`, `/report-feedback` | [docs/PHOENIX.md](docs/PHOENIX.md) |
 | Avisos de PR en Discord | [docs/DISCORD-PR-NOTIFICATIONS.md](docs/DISCORD-PR-NOTIFICATIONS.md) |
 | `/setup-sonarqube` (SonarQube local, opt-in) | Detalle en la skill: [`.apm/skills/setup-sonarqube/SKILL.md`](.apm/skills/setup-sonarqube/SKILL.md) |
+| `/setup-anythingllm` (AnythingLLM local, opt-in) | [docs/ANYTHINGLLM.md](docs/ANYTHINGLLM.md) |
 
 En opencode 2.x, reinicia opencode después de `apm install` o de `/setup-docs-rag` para que cargue los MCP nuevos.
 

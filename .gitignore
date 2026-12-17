@@ -23,5 +23,8 @@ opencode.json
 __pycache__/
 *.py[cod]
 
+# SonarQube local: artefacto generado por el scanner en cada análisis.
+.scannerwork/
+
 .vscode/
 

@@ -27,8 +27,11 @@ export const START_CMD = `docker compose -f ${COMPOSE_REL} up -d`;
 export const SCAN_CMD = `docker compose -f ${COMPOSE_REL} run --rm sonar-scanner`;
 export const NODE_COVERAGE_CMD =
   "mkdir -p coverage && node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info";
-export const COMMANDS = ["detect", "apply", "reset", "analyze"];
+export const COMMANDS = ["detect", "apply", "reset", "analyze", "gate"];
 const TIMEOUT_MS = 10000;
+export const GATE_DEFAULT_TIMEOUT_SEC = 300;
+export const GATE_MAX_TIMEOUT_SEC = 300;
+const GATE_POLL_MS = 500;
 
 const LABEL = { python: "Python", node: "Node" };
 
@@ -96,12 +99,13 @@ export function fileState(text) {
 // --- Argumentos ---
 
 export const USAGE = [
-  "Uso: setup-sonarqube.mjs <detect|apply|reset|analyze> [opciones]",
+  "Uso: setup-sonarqube.mjs <detect|apply|reset|analyze|gate> [opciones]",
   "  detect   Ecosistema, ficheros y su estado, SONAR_TOKEN en el .env, Docker y servidor local (JSON). No escribe.",
   "  apply    Escribe el compose, sonar-project.properties y, si no hay tests, el esqueleto. Pide --project-key.",
   "  reset    Quita lo que escribió apply con la marca intacta; los editados se conservan. No hace commit.",
   "  analyze  Valida token, servidor y proyecto, y lanza el scanner por compose. Sale con 6 si falla.",
-  "Opciones: --project-key CLAVE  --root RUTA",
+  "  gate     Analiza la copia y devuelve en JSON los problemas abiertos en las líneas añadidas de la PR. Pide --base y --head; sale con 1 si hay graves.",
+  "Opciones: --project-key CLAVE  --root RUTA  --base SHA  --head SHA  --timeout SEGUNDOS",
 ].join("\n");
 
 const RETIRED = new Map([
@@ -111,6 +115,17 @@ const RETIRED = new Map([
   ["--base", "no hay workflow de GitHub Actions que dependa de una rama base."],
   ["--skip-snapshot", "no hay vías locales que omitir."],
 ]);
+
+function parseTimeout(value) {
+  if (!/^\d+$/.test(value)) {
+    throw new SetupSonarQubeError(`--timeout necesita un número entero de segundos entre 1 y ${GATE_MAX_TIMEOUT_SEC}.`, 2);
+  }
+  const seconds = Number(value);
+  if (seconds < 1 || seconds > GATE_MAX_TIMEOUT_SEC) {
+    throw new SetupSonarQubeError(`--timeout debe estar entre 1 y ${GATE_MAX_TIMEOUT_SEC} segundos.`, 2);
+  }
+  return seconds;
+}
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
@@ -123,11 +138,31 @@ export function parseArgs(argv) {
       i++;
       if (a === "--root") opts.root = value;
       else opts.projectKey = value;
+    } else if (a === "--base" && command === "gate") {
+      const value = rest[i + 1];
+      if (value === undefined || value === "" || value.startsWith("--")) throw new SetupSonarQubeError(`${a} necesita un valor.`, 2);
+      i++;
+      opts.base = value;
+    } else if (a === "--head" && command === "gate") {
+      const value = rest[i + 1];
+      if (value === undefined || value === "" || value.startsWith("--")) throw new SetupSonarQubeError(`${a} necesita un valor.`, 2);
+      i++;
+      opts.head = value;
+    } else if (a === "--timeout" && command === "gate") {
+      const value = rest[i + 1];
+      if (value === undefined || value === "" || value.startsWith("--")) throw new SetupSonarQubeError(`${a} necesita un valor.`, 2);
+      i++;
+      opts.timeout = parseTimeout(value);
     } else if (RETIRED.has(a)) {
       throw new SetupSonarQubeError(`${a} está retirada: ${RETIRED.get(a)} No se ha escrito nada.`, 2);
     } else {
       throw new SetupSonarQubeError(`Argumento desconocido: ${a}\n${USAGE}`, 2);
     }
+  }
+  if (command === "gate") {
+    if (!opts.base) throw new SetupSonarQubeError("Falta --base: el commit base de la pull request.", 2);
+    if (!opts.head) throw new SetupSonarQubeError("Falta --head: el commit revisado de la pull request.", 2);
+    if (opts.timeout === undefined) opts.timeout = GATE_DEFAULT_TIMEOUT_SEC;
   }
   return opts;
 }
@@ -471,7 +506,9 @@ export function localExec(cmd, args, { env, cwd } = {}) {
   });
 }
 
-export async function analyzeAll({ root, env, processEnv = process.env, probe = defaultProbe, exec = localExec, fetchFn = globalThis.fetch }) {
+// Validación compartida por analyze y gate: token, properties, servidor, token válido, proyecto y Docker.
+// Lanza SetupSonarQubeError con el código de analyze; gate la convierte en Sonar no disponible.
+export async function validateSonar({ root, env = { exists: false, sonarToken: null }, processEnv = process.env, probe = defaultProbe, fetchFn = globalThis.fetch }) {
   // 1. Token: del entorno o del .env. Sin él no se llama a la API.
   const token = processEnv[SONAR_TOKEN_VAR] || env.sonarToken;
   if (!token) throw new SetupSonarQubeError(`Falta ${SONAR_TOKEN_VAR} en el entorno o en el .env. No se ha llamado a SonarQube.`, 2);
@@ -504,16 +541,288 @@ export async function analyzeAll({ root, env, processEnv = process.env, probe = 
     throw new SetupSonarQubeError(`El proyecto «${projectKey}» no existe en el servidor o el token no lo ve: revisa sonar.projectKey. No se ha subido nada.`, 6);
   }
 
-  // 6. Scanner por compose, con el token en el entorno y nunca como argumento.
+  // 6. Docker con daemon y compose disponibles.
   const docker = await dockerState(probe);
   if (!docker.daemon.ok) throw new SetupSonarQubeError(`${docker.daemon.motivo} No se ha lanzado el scanner.`, 6);
   if (!docker.compose.ok) throw new SetupSonarQubeError(`${docker.compose.motivo} No se ha lanzado el scanner.`, 6);
+  return { token, projectKey, auth };
+}
+
+export async function analyzeAll({ root, env = { exists: false, sonarToken: null }, processEnv = process.env, probe = defaultProbe, exec = localExec, fetchFn = globalThis.fetch }) {
+  const { token, projectKey } = await validateSonar({ root, env, processEnv, probe, fetchFn });
   try {
     await exec("docker", ["compose", "-f", COMPOSE_REL, "run", "--rm", "sonar-scanner"], { env: { [SONAR_TOKEN_VAR]: token }, cwd: root });
   } catch (e) {
     throw new SetupSonarQubeError(`${scanFailure(e)}\n${redact(tail(e.stderr || e.message), token)}\nLo escrito por apply queda en pie.`, 6);
   }
   return { ok: true, projectKey, serverUrl: SERVER_URL, nota: "Análisis enviado al SonarQube local." };
+}
+
+// --- gate ---
+
+// Rango de líneas añadidas por cada fichero del diff unificado. Devuelve { added, renames }:
+// added: ruta nueva -> Set de líneas añadidas; renames: ruta vieja -> ruta nueva.
+function parseDiffAdded(diffText) {
+  const added = new Map();
+  const renames = new Map();
+  let current = null;
+
+  const flush = () => {
+    if (!current) return;
+    if (current.newPath && !current.deleted) {
+      let lines = added.get(current.newPath);
+      if (!lines) {
+        lines = new Set();
+        added.set(current.newPath, lines);
+      }
+      for (const n of current.lines) lines.add(n);
+    }
+    if (current.oldPath && current.newPath && !current.deleted && current.oldPath !== current.newPath) {
+      renames.set(current.oldPath, current.newPath);
+    }
+    current = null;
+  };
+
+  for (const line of String(diffText ?? "").split(/\r?\n/)) {
+    if (line.startsWith("diff --git ")) {
+      flush();
+      current = { oldPath: null, newPath: null, deleted: false, lines: new Set() };
+      continue;
+    }
+    if (!current) continue;
+    if (line.startsWith("deleted file mode ")) {
+      current.deleted = true;
+      continue;
+    }
+    if (line.startsWith("rename from ")) {
+      current.oldPath = cleanDiffPath(line.slice("rename from ".length), null);
+      continue;
+    }
+    if (line.startsWith("rename to ")) {
+      current.newPath = cleanDiffPath(line.slice("rename to ".length), null);
+      continue;
+    }
+    if (line.startsWith("--- ")) {
+      const raw = line.slice("--- ".length).trim();
+      current.oldPath = raw === "/dev/null" ? null : cleanDiffPath(raw, "a");
+      continue;
+    }
+    if (line.startsWith("+++ ")) {
+      const raw = line.slice("+++ ".length).trim();
+      if (raw === "/dev/null") current.newPath = null;
+      else current.newPath = cleanDiffPath(raw, "b");
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunk && current.newPath && !current.deleted) {
+      const start = Number(hunk[1]);
+      const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      for (let i = 0; i < count; i++) current.lines.add(start + i);
+    }
+  }
+  flush();
+  return { added, renames };
+}
+
+function unquoteGitPath(text) {
+  const inner = text.slice(1, -1);
+  return inner.replace(/\\([0-7]{3}|.)/g, (_, esc) => {
+    if (/^[0-7]{3}$/.test(esc)) return String.fromCharCode(parseInt(esc, 8));
+    if (esc === "n") return "\n";
+    if (esc === "t") return "\t";
+    if (esc === "r") return "\r";
+    return esc;
+  });
+}
+
+function cleanDiffPath(raw, prefix) {
+  let s = String(raw ?? "").trim();
+  if (s.startsWith('"') && s.endsWith('"')) s = unquoteGitPath(s);
+  if (prefix && s.startsWith(`${prefix}/`)) s = s.slice(prefix.length + 1);
+  while (s.startsWith("./")) s = s.slice(2);
+  return s;
+}
+
+// Líneas añadidas por fichero en un diff `--unified=0`: { ruta: [líneas ordenadas] }.
+export function getAddedLines(diffText) {
+  const { added } = parseDiffAdded(diffText);
+  const out = {};
+  for (const [file, lines] of added) out[file] = [...lines].sort((a, b) => a - b);
+  return out;
+}
+
+// Severidad efectiva de un problema: la antigua o, si solo trae impactos, la más alta de ellos.
+function issueSeverity(issue) {
+  const direct = typeof issue.severity === "string" ? issue.severity.trim().toUpperCase() : "";
+  if (direct) return direct;
+  if (!Array.isArray(issue.impacts) || issue.impacts.length === 0) return "";
+  const rank = { HIGH: 3, MEDIUM: 2, LOW: 1, INFO: 0 };
+  let best = "";
+  for (const impact of issue.impacts) {
+    const s = typeof impact?.severity === "string" ? impact.severity.trim().toUpperCase() : "";
+    if ((rank[s] ?? -1) > (rank[best] ?? -1)) best = s;
+  }
+  return best;
+}
+
+const isBlockingSeverity = (severity) => severity === "BLOCKER" || severity === "CRITICAL" || severity === "HIGH";
+const normalizeIssuePath = (path) => {
+  let p = String(path ?? "");
+  while (p.startsWith("./")) p = p.slice(2);
+  return p;
+};
+
+export async function gateAll({ root, opts, env = { exists: false, sonarToken: null }, processEnv = process.env, probe = defaultProbe, exec = localExec, fetchFn = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), pollMs = GATE_POLL_MS }) {
+  const unavailable = (motivo) => ({ available: false, motivo });
+
+  // 1. SonarQube local activado: compose y properties presentes, aunque estén editados.
+  const propertiesState = fileState(readIfExists(join(root, PROPERTIES_REL)));
+  const composeState = fileState(readIfExists(join(root, COMPOSE_REL)));
+  if (propertiesState === "ausente" || composeState === "ausente") {
+    return unavailable(`SonarQube local no está activado en este proyecto: ${PROPERTIES_REL} y ${COMPOSE_REL} deben existir. Lanza apply.`);
+  }
+
+  // 2. La copia de trabajo está en el commit revisado.
+  let localHead;
+  try {
+    const out = await exec("git", ["rev-parse", "HEAD"], { cwd: root });
+    localHead = String(out?.stdout ?? "").trim().toLowerCase();
+  } catch (e) {
+    return unavailable(`No se pudo leer HEAD del repositorio: ${redact(tail(e?.stderr || e?.message), env?.sonarToken)}`);
+  }
+  const expectedHead = String(opts.head ?? "").trim().toLowerCase();
+  if (!localHead || !(localHead === expectedHead || (expectedHead.length >= 7 && localHead.startsWith(expectedHead)))) {
+    return unavailable(`La copia no está en el commit de la PR: HEAD es ${localHead || "desconocido"} y se esperaba ${expectedHead}.`);
+  }
+
+  // 3. Validaciones compartidas con analyze.
+  let preflight;
+  try {
+    preflight = await validateSonar({ root, env, processEnv, probe, fetchFn });
+  } catch (e) {
+    if (e instanceof SetupSonarQubeError) return unavailable(redact(e.message, env?.sonarToken));
+    throw e;
+  }
+  const { token, projectKey, auth } = preflight;
+
+  // 4. Scanner por compose, con el token solo en el entorno. Se retira el informe anterior para no leer uno viejo.
+  const reportPath = join(root, ".scannerwork", "report-task.txt");
+  try {
+    unlinkSync(reportPath);
+  } catch (e) {
+    if (e.code !== "ENOENT") return unavailable(`No se pudo limpiar el informe anterior del scanner: ${e.code ?? e.message}`);
+  }
+  try {
+    await exec("docker", ["compose", "-f", COMPOSE_REL, "run", "--rm", "sonar-scanner"], { env: { [SONAR_TOKEN_VAR]: token }, cwd: root });
+  } catch (e) {
+    const detail = redact(tail(e?.stderr || e?.message), token);
+    return unavailable(`${scanFailure(e)}${detail ? `\n${detail}` : ""}`);
+  }
+
+  // 5. ceTaskId del informe del scanner.
+  const reportText = readIfExists(reportPath);
+  if (reportText === null) return unavailable("El scanner no dejó .scannerwork/report-task.txt: no se puede seguir el procesamiento del análisis.");
+  const ceTaskId = parseProperties(reportText).ceTaskId;
+  if (!ceTaskId) return unavailable("El informe del scanner no trae ceTaskId en .scannerwork/report-task.txt.");
+
+  // 6. Espera al SUCCESS del análisis, con timeout.
+  const timeoutSec = Number.isFinite(opts.timeout) ? opts.timeout : GATE_DEFAULT_TIMEOUT_SEC;
+  const deadline = now() + timeoutSec * 1000;
+  const taskUrl = `${SERVER_URL}/api/ce/task?id=${encodeURIComponent(ceTaskId)}`;
+  for (;;) {
+    const r = await getJson(fetchFn, taskUrl, auth);
+    if (r.status !== 200 || !r.body || typeof r.body !== "object" || !r.body.task || typeof r.body.task !== "object") {
+      return unavailable("La API de SonarQube devolvió una respuesta inválida al consultar el estado del análisis.");
+    }
+    const status = String(r.body.task.status ?? "").trim().toUpperCase();
+    if (status === "SUCCESS") break;
+    if (status === "FAILED" || status === "CANCELED" || status === "CANCELLED") {
+      return unavailable(`SonarQube no procesó el informe: el análisis quedó en estado ${status}.`);
+    }
+    if (status !== "PENDING" && status !== "IN_PROGRESS") {
+      return unavailable(`La API de SonarQube devolvió un estado desconocido para el análisis: «${status || "vacío"}».`);
+    }
+    if (now() >= deadline) return unavailable(`Tiempo agotado esperando a que SonarQube procese el informe (${timeoutSec} s).`);
+    await sleep(pollMs);
+  }
+
+  // 7. Diff de la PR y problemas abiertos en líneas añadidas.
+  let diffText;
+  try {
+    const out = await exec("git", ["diff", "--unified=0", `${opts.base}...${opts.head}`], { cwd: root });
+    diffText = String(out?.stdout ?? "");
+  } catch (e) {
+    return unavailable(`No se pudo obtener el diff de la PR: ${redact(tail(e?.stderr || e?.message), token)}`);
+  }
+  const { added, renames } = parseDiffAdded(diffText);
+  const addedPaths = [...added].filter(([, lines]) => lines.size > 0).map(([file]) => file);
+  if (addedPaths.length === 0) return { available: true, blocking: [], other: [] };
+
+  const issues = [];
+  const seen = new Set();
+  const ISSUES_BATCH_SIZE = 50;
+  const ISSUES_MAX_BATCH_TOTAL = 10000;
+  for (let offset = 0; offset < addedPaths.length; offset += ISSUES_BATCH_SIZE) {
+    const components = addedPaths.slice(offset, offset + ISSUES_BATCH_SIZE).map((file) => `${projectKey}:${file}`);
+    let page = 1;
+    let fetched = 0;
+    let total = null;
+    for (;;) {
+      const url = `${SERVER_URL}/api/issues/search?components=${encodeURIComponent(components.join(","))}&resolved=false&ps=500&p=${page}`;
+      const r = await getJson(fetchFn, url, auth);
+      if (r.status !== 200 || !r.body || typeof r.body !== "object" || !Array.isArray(r.body.issues)) {
+        return unavailable("La API de SonarQube devolvió una respuesta inválida al consultar los problemas.");
+      }
+      const pageIssues = r.body.issues;
+      const reportedRaw = r.body.total ?? r.body.paging?.total;
+      if (reportedRaw !== undefined && reportedRaw !== null && Number.isFinite(Number(reportedRaw))) total = Number(reportedRaw);
+      if (total !== null && total > ISSUES_MAX_BATCH_TOTAL) {
+        return unavailable("demasiados problemas abiertos en los ficheros de la PR para consultarlos");
+      }
+      for (const issue of pageIssues) {
+        fetched++;
+        if (!issue || typeof issue !== "object") return unavailable("La API de SonarQube devolvió un problema inválido.");
+        const key = issue.key ?? issue.id;
+        if (key !== undefined && key !== null) {
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
+        issues.push(issue);
+      }
+      if (pageIssues.length === 0) break;
+      if (total !== null) {
+        if (fetched >= total) break;
+      } else {
+        if (fetched > ISSUES_MAX_BATCH_TOTAL) {
+          return unavailable("demasiados problemas abiertos en los ficheros de la PR para consultarlos");
+        }
+        if (pageIssues.length < 500) break;
+        if (fetched >= ISSUES_MAX_BATCH_TOTAL) {
+          return unavailable("demasiados problemas abiertos en los ficheros de la PR para consultarlos");
+        }
+      }
+      page++;
+    }
+  }
+
+  // 8. Filtro por fichero y línea añadida, y clasificación.
+  const blocking = [];
+  const other = [];
+  for (const issue of issues) {
+    if (issue.resolved === true || issue.resolution || issue.status === "CLOSED" || issue.status === "RESOLVED") continue;
+    const component = typeof issue.component === "string" ? issue.component : "";
+    let file = normalizeIssuePath(component.startsWith(`${projectKey}:`) ? component.slice(projectKey.length + 1) : component);
+    if (!file || file === projectKey) continue;
+    if (!added.has(file) && renames.has(file)) file = renames.get(file);
+    const lines = added.get(file);
+    const line = Number(issue.line);
+    if (!lines || !Number.isInteger(line) || !lines.has(line)) continue;
+    const severity = issueSeverity(issue);
+    const finding = { file, line, rule: String(issue.rule ?? ""), message: String(issue.message ?? "") };
+    if (isBlockingSeverity(severity)) blocking.push(finding);
+    else other.push(finding);
+  }
+  return { available: true, blocking, other };
 }
 
 // --- Entrada ---
@@ -528,7 +837,7 @@ async function resolveRoot(opts) {
   }
 }
 
-export async function run(argv, { exec = localExec, probe = defaultProbe, fetchFn = globalThis.fetch, processEnv = process.env } = {}) {
+export async function run(argv, { exec = localExec, probe = defaultProbe, fetchFn = globalThis.fetch, processEnv = process.env, sleep, now } = {}) {
   const opts = parseArgs(argv);
   if (!COMMANDS.includes(opts.command)) throw new SetupSonarQubeError(USAGE, 2);
   const root = await resolveRoot(opts);
@@ -537,6 +846,7 @@ export async function run(argv, { exec = localExec, probe = defaultProbe, fetchF
   if (opts.command === "detect") out = await detectAll({ root, env, probe, fetchFn });
   else if (opts.command === "apply") out = await applyAll({ root, opts, env, processEnv });
   else if (opts.command === "reset") out = resetAll({ root });
+  else if (opts.command === "gate") out = await gateAll({ root, opts, env, processEnv, probe, exec, fetchFn, sleep, now });
   else out = await analyzeAll({ root, env, processEnv, probe, exec, fetchFn });
   return JSON.stringify(out, null, 2);
 }
@@ -545,6 +855,10 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   run(process.argv.slice(2))
     .then((out) => {
       console.log(out);
+      if (process.argv[2] === "gate") {
+        const result = JSON.parse(out);
+        if (result.available && Array.isArray(result.blocking) && result.blocking.length > 0) process.exitCode = 1;
+      }
     })
     .catch((e) => {
       console.error(e.message);

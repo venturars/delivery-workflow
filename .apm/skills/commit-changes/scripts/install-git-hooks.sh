@@ -88,38 +88,81 @@ HOOK
       cat <<HOOK
 #!/bin/sh
 # delivery-workflow: git hook
-# Reindexa en segundo plano la documentación del proyecto con setup-docs-rag.mjs, tras un ${trigger}.
-# Nunca bloquea: sale con 0 en cuanto lanza el reindexado, y también si no hay nada que reindexar.
+# Mantiene en segundo plano la documentación del proyecto tras un ${trigger}:
+#   - reindexa el RAG local con setup-docs-rag.mjs si hay paquete del proyecto indexado;
+#   - sincroniza AnythingLLM con setup-anythingllm.mjs si hay estado, estamos en la rama base y existe la skill.
+# Nunca bloquea: sale con 0 en cuanto lanza los procesos, y también si no hay nada que hacer.
 root=\$(git rev-parse --show-toplevel 2>/dev/null) || root=\$(pwd)
+common=\$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
+[ -n "\$common" ] || common="\$root/.git"
+# La skill está en .claude/skills (Claude Code) o en .agents/skills (opencode, Cursor, Codex):
+# primero en la raíz del worktree y después en la copia principal.
+main=
+[ "\$(basename "\$common")" = .git ] && main=\$(dirname "\$common")
+
+# docs-rag: sin un paquete del ecosistema «project» indexado (sin RAG, o montado con --no-project), no se lanza node.
 inv=\$root/.docs-rag/inventory.json
-[ -f "\$inv" ] || exit 0
-# Sin un paquete del ecosistema «project» indexado (sin RAG, o montado con --no-project), no se lanza node.
-awk '
+if [ -f "\$inv" ] && awk '
   /"ecosystem"[[:space:]]*:[[:space:]]*"project"/ { seen = 1 }
   seen && /^ *} *\$/ { seen = 0 }
   seen && /"status"[[:space:]]*:[[:space:]]*"indexed"/ { ok = 1; exit }
   END { if (!ok) exit 1 }
-' "\$inv" || exit 0
-
-# La skill está en .claude/skills (Claude Code) o en .agents/skills (opencode, Cursor, Codex):
-# primero en la raíz del worktree y después en la copia principal.
-main=
-common=\$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
-[ "\$(basename "\$common")" = .git ] && main=\$(dirname "\$common")
-script=
-for base in "\$root" "\$main"; do
-  [ -n "\$base" ] || continue
-  for dir in .claude/skills .agents/skills; do
-    if [ -f "\$base/\$dir/setup-docs-rag/scripts/setup-docs-rag.mjs" ]; then
-      script="\$base/\$dir/setup-docs-rag/scripts/setup-docs-rag.mjs"
-      break 2
-    fi
+' "\$inv" 2>/dev/null; then
+  script=
+  for base_dir in "\$root" "\$main"; do
+    [ -n "\$base_dir" ] || continue
+    for dir in .claude/skills .agents/skills; do
+      if [ -f "\$base_dir/\$dir/setup-docs-rag/scripts/setup-docs-rag.mjs" ]; then
+        script="\$base_dir/\$dir/setup-docs-rag/scripts/setup-docs-rag.mjs"
+        break 2
+      fi
+    done
   done
-done
-[ -n "\$script" ] || exit 0
+  if [ -n "\$script" ]; then
+    # Segundo plano: sin heredar la terminal del ${trigger}, la entrada cerrada y las salidas descartadas: reindex escribe su línea en el log.
+    nohup node "\$script" reindex --trigger ${trigger} </dev/null >/dev/null 2>&1 &
+  fi
+fi
 
-# Segundo plano: sin heredar la terminal del ${trigger}, la entrada cerrada y las salidas descartadas: reindex escribe su línea en el log.
-nohup node "\$script" reindex --trigger ${trigger} </dev/null >/dev/null 2>&1 &
+# AnythingLLM: sin estado de sincronización en .git, no se lanza node para este servicio.
+state="\$common/anythingllm-sync.state"
+if [ -f "\$state" ]; then
+  # Rama base con la misma precedencia que detect_base de check-status.sh; solo en ella se sincroniza.
+  base_branch=
+  if [ -n "\${GIT_WORKFLOW_BASE:-}" ]; then
+    if printf '%s\n' "\$GIT_WORKFLOW_BASE" | grep -Eq '^[A-Za-z0-9._/-]+\$'; then
+      base_branch=\${GIT_WORKFLOW_BASE#origin/}
+    fi
+  elif git show-ref --verify --quiet refs/remotes/origin/staging; then
+    base_branch=staging
+  elif head=\$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null); then
+    base_branch=\${head#origin/}
+  else
+    for candidate in main master; do
+      if git show-ref --verify --quiet "refs/remotes/origin/\${candidate}"; then
+        base_branch=\$candidate
+        break
+      fi
+    done
+  fi
+  current_branch=\$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || current_branch=
+  if [ -n "\$base_branch" ] && [ -n "\$current_branch" ] && [ "\$current_branch" = "\$base_branch" ]; then
+    script=
+    for base_dir in "\$root" "\$main"; do
+      [ -n "\$base_dir" ] || continue
+      for dir in .claude/skills .agents/skills; do
+        if [ -f "\$base_dir/\$dir/setup-anythingllm/scripts/setup-anythingllm.mjs" ]; then
+          script="\$base_dir/\$dir/setup-anythingllm/scripts/setup-anythingllm.mjs"
+          break 2
+        fi
+      done
+    done
+    if [ -n "\$script" ]; then
+      # Segundo plano: sync escribe su línea en el log y sale con 0 también si AnythingLLM no responde.
+      nohup node "\$script" sync --trigger ${trigger} </dev/null >/dev/null 2>&1 &
+    fi
+  fi
+fi
 exit 0
 HOOK
       ;;

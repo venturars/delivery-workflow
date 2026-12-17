@@ -1,14 +1,14 @@
 ---
 name: setup-sonarqube
-description: "Activa un SonarQube local en el proyecto: compose con imágenes fijadas, sonar-project.properties, esqueleto de tests y cobertura para Python o Node, y análisis por compose. Úsala si la persona quiere análisis local; sin ella, `apm install` no añade nada."
+description: "Activa un SonarQube local en el proyecto con compose, configuración y esqueleto de tests. Úsala si la persona quiere análisis local; `review-pr` consulta `gate` antes de lanzar los revisores IA. Sin ella, `apm install` no añade nada."
 ---
 
 ### Herramienta: SETUP_SONARQUBE
 
-- **Descripción**: Úsala para activar un SonarQube local en el proyecto que la lanza: escribir `docker-compose.sonarqube.yml` y `sonar-project.properties`, crear el esqueleto de tests si no hay, y analizar por compose. Sin esta skill no se añade ningún fichero de SonarQube. No hay SonarCloud, ni workflow de GitHub Actions, ni secretos de repositorio.
+- **Descripción**: Úsala para activar un SonarQube local en el proyecto que la lanza: escribir `docker-compose.sonarqube.yml` y `sonar-project.properties`, crear el esqueleto de tests si no hay, y analizar por compose. `review-pr` ejecuta `gate` antes de lanzar revisores IA. Sin esta skill no se añade ningún fichero de SonarQube. No hay SonarCloud, ni workflow de GitHub Actions, ni secretos de repositorio.
 - **Comando de Terminal**: `node "<carpeta de esta skill>/scripts/setup-sonarqube.mjs" ORDEN [OPCIONES]`, desde la raíz del repositorio. La carpeta de esta skill es `setup-sonarqube`, la que contiene este `SKILL.md`.
 
-El script no instala nada: no instala Docker, ni Java, ni el servidor, ni `pytest-cov`. Requiere Node 24+. `detect` y `apply` solo escriben ficheros; `analyze` necesita Docker con `docker compose`. Las rutas que se citan son las del repositorio, no las del paquete instalado.
+El script no instala nada: no instala Docker, ni Java, ni el servidor, ni `pytest-cov`. Requiere Node 24+. `detect` y `apply` solo escriben ficheros; `analyze` y `gate` necesitan Docker con `docker compose`. Las rutas que se citan son las del repositorio, no las del paquete instalado.
 
 #### Especificación de Argumentos
 
@@ -17,10 +17,11 @@ El script no instala nada: no instala Docker, ni Java, ni el servidor, ni `pytes
    - `apply`: escribe `docker-compose.sonarqube.yml`, `sonar-project.properties` y, si el proyecto no tiene tests del ecosistema, el esqueleto de tests. Cada fichero trae su `result`: `creado`, `igual`, `actualizado` o `conservado`. Repetirlo es seguro y converge. Requiere `--project-key`. No arranca el servidor, no ejecuta el scanner, no fija secretos y no hace commit, push ni PR. No escribe ni crea el `.env`. Solo lee el `.env` para sus avisos (token ausente o `.env` fuera de `.gitignore`), sin imprimir el token.
    - `reset`: quita los ficheros con la marca de la skill y el hash intacto (compose, properties y esqueleto de tests que no se han editado). Conserva y avisa de los editados o sin marca. No quita tests ajenos ni carpetas con contenido, y quita `tests/` solo si queda vacía. Cada elemento trae su `result`: `quitado`, `ausente` o `conservado`. No hace commit.
    - `analyze`: sube el análisis al servidor local. Valida antes de lanzar nada y después corre el scanner por compose. Sale con código 2 si falta `SONAR_TOKEN`, sin llamar a la API, y con código 6 si falla cualquier validación o el scanner, con el motivo y el token redactado.
+   - `gate`: comprueba el análisis local y devuelve en JSON los problemas abiertos en líneas añadidas entre `--base` y `--head`. Acepta `--base`, `--head` y `--timeout` solo en esta orden. El uso, los pasos y la clasificación están en [la referencia del gate](references/review-gate.md).
 2. **`--project-key CLAVE`** _(Obligatorio en `apply`)_: el `sonar.projectKey`. No es un secreto: puede ir por el chat. Letras, números y «_ . : -», empezando por letra o número.
 3. **`--root RUTA`** _(Opcional)_: raíz del proyecto; por defecto la del repositorio git o el directorio actual si no hay git.
 
-Las opciones retiradas (`--host-url`, `--organization`, `--via`, `--base` y `--skip-snapshot`) salen con código 2 y el motivo, sin escribir nada.
+Las opciones retiradas (`--host-url`, `--organization`, `--via` y `--skip-snapshot`) salen con código 2 y el motivo, sin escribir nada. `--base`, `--head` y `--timeout` solo se aceptan con `gate`.
 
 #### Flujo
 
