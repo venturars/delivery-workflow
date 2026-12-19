@@ -93,9 +93,9 @@ Una prueba de unos veinte minutos en un repositorio desechable, para comprobar e
    Para Cursor, `--target cursor`; para Codex, `--target codex`. Para probar una copia local del paquete, pasa su ruta en vez de `venturars/…#staging`.
 
 3. Comprueba que están las piezas:
-   - **opencode:** `ls .agents/skills .opencode/agents` (43 skills y 9 subagentes) y `opencode.json` en la raíz.
-   - **Cursor:** `ls .agents/skills .cursor/agents` (43 skills y 9 subagentes).
-   - **Codex:** `ls .agents/skills .codex/agents` (43 skills y 9 subagentes `.toml`).
+   - **opencode:** `ls .agents/skills .opencode/agents` (44 skills y 9 subagentes) y `opencode.json` en la raíz.
+   - **Cursor:** `ls .agents/skills .cursor/agents` (44 skills y 9 subagentes).
+   - **Codex:** `ls .agents/skills .codex/agents` (44 skills y 9 subagentes `.toml`).
 
 4. Abre la herramienta, mejor desde el escritorio que desde la terminal: así se comprueba que no depende de las variables de la terminal. En Codex, acepta la confianza en el proyecto.
 

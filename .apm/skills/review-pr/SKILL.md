@@ -53,6 +53,7 @@ La carpeta de esta skill es la que contiene este `SKILL.md`. Requiere Node 24+; 
 7. **Cerrar según el modo.**
    - **`Mode: team`**: si la pull request es de otra persona y quien revisa quiere cambios, ofrece publicar los puntos elegidos según [Dónde va cada comentario](#dónde-va-cada-comentario), con el texto a la vista y solo con un sí. Pide cambios solo si la persona lo pide con esas palabras; si no, van como comentarios. Termina recomendando avisar a mano: si es propia, a quien la revisa; si no, a quien la escribió. La skill no avisa a nadie.
    - **`Mode: simple`**: Los cambios solo pasan si la pull request revisada es la de la tarea abierta: su número es el de `Pull request:` de `check-status`. Si es otra, lista los puntos aceptados y di que no son de la tarea abierta. Si lo es y hay cambios, pásalos al momento «cambios pedidos» de `delivery-workflow`: «La PR pide cambios:» y cada punto aceptado con las palabras de la persona, sus ficheros y líneas; desde ahí manda esa skill. Sin cambios, dilo: la persona fusiona cuando quiera.
+8. **Material opcional.** Añade al cierre una línea: quien quiera material extra para sí o para quienes revisan puede pedir en un chat nuevo la ficha de esta pull request con `/repo-map` (`.repo-map/change.html`), con el checkout en la rama de la PR. Nadie la espera y la revisión no depende de ella.
 
 #### Los agentes
 

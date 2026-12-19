@@ -688,10 +688,11 @@ guard
 rm -rf .cursor
 
 # Las skills lanzan sus scripts con bash o node: así una regla de permisos vale para todos.
+# repo-map es la excepción documentada: sus scripts son Python y se lanzan con `uv run` (o `python3`).
 # La mención descriptiva de checks.md («El script está en …») no es un lanzamiento.
 commands=$(grep -rhE '`[^`]*<carpeta de esta skill>/scripts/[^`]*`' "${skills}" | grep -v 'está en `' | grep -oE '`[^`]*<carpeta de esta skill>/scripts/[^`]*`')
 check "las skills nombran sus scripts" test -n "$commands"
-check "las skills lanzan sus scripts con bash o node" bash -c '! grep -vE "^\`(bash|node) " <<<"$1"' _ "$commands"
+check "las skills lanzan sus scripts con bash, node, uv run o python3" bash -c '! grep -vE "^\`(bash|node|uv run|python3) " <<<"$1"' _ "$commands"
 
 # Skills de gestión: existen, y no quedan nombres create-* ni skills en español.
 for skill in edit-pull-request ready-pull-request close-issue; do

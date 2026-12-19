@@ -61,6 +61,7 @@ Tras instalar, mejora el resultado:
 | Coste de contexto | [docs/CONTEXT-COST.md](docs/CONTEXT-COST.md) |
 | `/setup-phoenix`, `/start-phoenix`, `/stop-phoenix`, `/report-feedback` | [docs/PHOENIX.md](docs/PHOENIX.md) |
 | Avisos de PR en Discord | [docs/DISCORD-PR-NOTIFICATIONS.md](docs/DISCORD-PR-NOTIFICATIONS.md) |
+| `/repo-map` (mapa del repo; ficha de un cambio o una PR) | `.repo-map/` en el repo consumidor |
 | `/setup-sonarqube` (SonarQube local, opt-in) | Detalle en la skill: [`.apm/skills/setup-sonarqube/SKILL.md`](.apm/skills/setup-sonarqube/SKILL.md) |
 | `/setup-anythingllm` (AnythingLLM local, opt-in) | [docs/ANYTHINGLLM.md](docs/ANYTHINGLLM.md) |
 

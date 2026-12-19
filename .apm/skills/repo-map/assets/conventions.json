@@ -1,0 +1,51 @@
+{
+  "_about": "Hints the survey matches against file paths (and optionally the first lines of a file). Data, not logic: add a technology by adding an entry. 'pattern' is a regular expression on the repo-relative posix path; 'contains' (optional) is a regular expression the file's text must match (to tell real framework files from same-named ones). Roles: entry, route, api-route, server-action, client-component, layout, middleware, composition-root, schema, migration, seed, config, generated, test, worker. 'auth_guards': regular expressions (case-insensitive, whole name) for function, decorator or middleware names that check who the caller is; used to flag endpoints with no guard found. 'expectations': a file an area normally has when it depends on the listed packages ('when' = all of them, 'when_any' = one of them); reported as expected but missing, with the reason and where the reason comes from.",
+  "conventions": [
+    {"tech": "Next.js (App Router)", "role": "route", "pattern": "(^|/)app/(.*/)?page\\.(t|j)sx?$", "note": "A page: its folder path under app/ is the URL (folders in (parentheses) are not part of the URL; [brackets] are parameters)."},
+    {"tech": "Next.js (App Router)", "role": "layout", "pattern": "(^|/)app/(.*/)?(layout|template)\\.(t|j)sx?$", "note": "Wraps every page below its folder; the root layout holds <html> and <body>."},
+    {"tech": "Next.js (App Router)", "role": "api-route", "pattern": "(^|/)app/(.*/)?route\\.(t|j)s$", "note": "An HTTP endpoint: exported functions named GET, POST, ... handle each method."},
+    {"tech": "Next.js (App Router)", "role": "route", "pattern": "(^|/)app/(.*/)?(loading|error|not-found|default)\\.(t|j)sx?$", "note": "Special UI file for the route segment (loading state, error boundary, 404)."},
+    {"tech": "Next.js (Pages Router)", "role": "api-route", "pattern": "(^|/)pages/api/.+\\.(t|j)sx?$", "note": "An API endpoint: the default export handles the request."},
+    {"tech": "Next.js (Pages Router)", "role": "route", "pattern": "(^|/)pages/(?!api/).+\\.(t|j)sx?$", "note": "A page: the file path under pages/ is the URL."},
+    {"tech": "Next.js", "role": "middleware", "pattern": "(^|/)(src/)?(middleware|proxy)\\.(t|j)s$", "note": "Runs before matching requests (redirects, auth checks, session refresh). Next.js 16 renamed middleware.ts to proxy.ts."},
+    {"tech": "Next.js", "role": "config", "pattern": "(^|/)next\\.config\\.(js|mjs|ts)$", "note": "Next.js build and runtime settings."},
+    {"tech": "React", "role": "client-component", "pattern": "\\.(t|j)sx$", "contains": "^\\s*[\"']use client[\"']", "note": "Client component: runs in the browser and can use state and effects."},
+    {"tech": "React", "role": "server-action", "pattern": "\\.(t|j)sx?$", "contains": "^\\s*[\"']use server[\"']", "note": "Server actions: functions the browser can call that run on the server."},
+    {"tech": "SvelteKit", "role": "route", "pattern": "(^|/)src/routes/(.*/)?\\+(page|layout|server)(\\.server)?\\.(ts|js|svelte)$", "note": "File-based route: the folder path under src/routes is the URL."},
+    {"tech": "Nuxt / Remix / Astro", "role": "route", "pattern": "(^|/)(pages|app/routes|src/pages)/.+\\.(vue|tsx|jsx|astro)$", "note": "File-based route: the file path is the URL."},
+    {"tech": "NestJS", "role": "composition-root", "pattern": "\\.module\\.ts$", "note": "A Nest module: declares which controllers and providers belong together."},
+    {"tech": "NestJS", "role": "route", "pattern": "\\.controller\\.ts$", "contains": "@Controller", "note": "A Nest controller: decorators map methods to HTTP routes."},
+    {"tech": "Prisma", "role": "schema", "pattern": "(^|/)schema\\.prisma$|\\.prisma$", "note": "The database model: tables (model), enums and relations. The client is generated from it."},
+    {"tech": "Prisma", "role": "config", "pattern": "(^|/)prisma\\.config\\.(ts|js|mjs)$", "note": "Prisma CLI settings: schema location, migrations, seed command."},
+    {"tech": "Prisma", "role": "seed", "pattern": "(^|/)prisma/seed(/|\\.)", "note": "Seed: fills the database with starting data."},
+    {"tech": "SQL migrations", "role": "migration", "pattern": "(^|/)migrations?/.+\\.sql$", "note": "A database migration: one step of schema change, applied in order."},
+    {"tech": "Supabase", "role": "config", "pattern": "(^|/)supabase/config\\.toml$", "note": "Local Supabase project settings."},
+    {"tech": "Supabase", "role": "worker", "pattern": "(^|/)supabase/functions/[^/]+/index\\.ts$", "note": "An Edge Function: server code Supabase runs on request."},
+    {"tech": "Supabase", "role": "seed", "pattern": "(^|/)supabase/seed\\.sql$", "note": "Seed data for the local database."},
+    {"tech": "Drizzle", "role": "config", "pattern": "(^|/)drizzle\\.config\\.(ts|js)$", "note": "Drizzle ORM settings: schema files and migrations folder."},
+    {"tech": "GraphQL", "role": "schema", "pattern": "\\.(graphql|gql)$", "note": "GraphQL schema or operations."},
+    {"tech": "Django", "role": "entry", "pattern": "(^|/)manage\\.py$", "note": "Django's command-line entry (runserver, migrate, ...)."},
+    {"tech": "Django", "role": "route", "pattern": "(^|/)urls\\.py$", "contains": "urlpatterns", "note": "URL patterns mapped to views."},
+    {"tech": "Django", "role": "config", "pattern": "(^|/)settings(/[^/]+)?\\.py$", "contains": "INSTALLED_APPS|MIDDLEWARE", "note": "Django settings: installed apps, database, middleware."},
+    {"tech": "Django / Alembic", "role": "migration", "pattern": "(^|/)(migrations|alembic/versions)/[^/]+\\.py$", "contains": "class Migration|def upgrade", "note": "A database migration."},
+    {"tech": "Rails", "role": "route", "pattern": "(^|/)config/routes\\.rb$", "note": "All URL routes of the app."},
+    {"tech": "Rails", "role": "schema", "pattern": "(^|/)db/schema\\.rb$", "note": "The current database schema, generated from migrations."},
+    {"tech": "Go", "role": "entry", "pattern": "(^|/)cmd/[^/]+/main\\.go$|(^|/)main\\.go$", "note": "A Go program's entry point (package main, func main)."},
+    {"tech": "Rust", "role": "entry", "pattern": "(^|/)src/(main|bin/[^/]+)\\.rs$", "note": "A Rust binary's entry point (fn main)."},
+    {"tech": "Generic", "role": "composition-root", "pattern": "(^|/)(bootstrap|container|wiring|composition|di|deps|dependencies|create_app|setup_app)\\.[a-z]+$", "note": "Name suggests the place where objects are created and wired together."},
+    {"tech": "Docker", "role": "config", "pattern": "(^|/)(Dockerfile|docker-compose\\.ya?ml|compose\\.ya?ml)$", "note": "How the app (and its services) run in containers."},
+    {"tech": "CI", "role": "config", "pattern": "(^|/)\\.github/workflows/.+\\.ya?ml$", "note": "Continuous integration: checks that run on each push or pull request."},
+    {"tech": "Generic", "role": "generated", "pattern": "(^|/)(generated|__generated__|gen)/", "note": "Generated code: do not edit by hand; read the source it comes from."}
+  ],
+  "auth_guards": [
+    "(require|ensure|assert|check|verify|protect|with|must|is)_?(auth\\w*|user|session|login|admin|role|roles|permission\\w*|signed_?in|logged_?in|authenticated)",
+    "([\\w$]+\\.)*auth\\.(get_?user|get_?claims|get_?session)",
+    "get_?server_?session|get_?current_?(user|session)|current_?user|auth|authenticate\\w*|authorize\\w*|login_required|is_?authenticated|passport\\.authenticate|jwt_required|permission_required",
+    "IsAuthenticated|AuthGuard|UseGuards"
+  ],
+  "expectations": [
+    {"when": ["@supabase/ssr", "next"], "expect": "(^|/)(src/)?(middleware|proxy)\\.(t|j)s$", "expect_label": "middleware.ts (proxy.ts from Next.js 16)", "why": "The @supabase/ssr docs say the middleware pattern is mandatory: session refresh happens there. Without it, an expired session may not be refreshed on server-rendered pages.", "source": "@supabase/ssr docs/design.md; Next.js 16 upgrade guide (middleware renamed to proxy)"},
+    {"when_any": ["prisma", "@prisma/client"], "expect": "\\.prisma$", "expect_label": "a schema.prisma file", "why": "Prisma generates its client from a .prisma schema. None is in this area; it may live in another folder (check prisma.config or the \"prisma\" key in package.json).", "source": "Prisma convention"},
+    {"when_any": ["vitest", "jest", "mocha", "ava", "@playwright/test", "cypress", "pytest", "unittest2"], "expect": "(^|/)(tests?|__tests__|e2e|cypress)/|[._-](test|spec)\\.[a-z]+$|(^|/)test_[^/]+\\.py$|_test\\.py$", "expect_label": "test files", "why": "A test runner is installed but no test files were found in this area.", "source": "manifest"}
+  ]
+}
