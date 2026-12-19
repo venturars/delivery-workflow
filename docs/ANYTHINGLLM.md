@@ -1,12 +1,20 @@
 # AnythingLLM local
 
-`/setup-anythingllm` prepara un servidor AnythingLLM local en Docker, compartido por los proyectos de esta máquina. Cada proyecto tiene su propio workspace. La skill es optativa: sin lanzarla, el paquete no instala ni inicia el servicio. El servidor escucha en loopback, normalmente en `http://localhost:3001`; si ese puerto está ocupado, `apply` elige otro y guarda la dirección en `ANYTHINGLLM_URL`.
+`/setup-anythingllm` prepara un servidor AnythingLLM local en Docker, compartido por los proyectos de esta máquina. Cada proyecto tiene su propio workspace. La skill es optativa: sin lanzarla, el paquete no instala ni inicia el servicio. El servidor escucha en loopback en su puerto propio, `http://localhost:2556`; si ese puerto está ocupado, `apply` elige otro. La dirección real queda siempre en la línea `ANYTHINGLLM_URL` del `.env`.
 
 ## Proveedor y modelo
 
-Abre la interfaz web en `http://localhost:3001` —o en la dirección guardada en `ANYTHINGLLM_URL` si se eligió otro puerto— y configura allí el proveedor y el modelo que compartirán los workspaces. La skill requiere `ANYTHINGLLM_API_KEY`; genera la clave en AnythingLLM y escríbela en el `.env` local, sin compartirla en el chat. Puedes usar Anthropic, OpenAI, Groq, OpenRouter, opencode Zen, Ollama por API u Ollama local. Para opencode Zen, selecciona **Generic OpenAI** y usa el endpoint `https://opencode.ai/zen/v1`. Ollama local es la opción gratuita y ejecuta el modelo en tu máquina. El plan Go de opencode no se usa desde el chat como proveedor.
+Abre la interfaz web en la dirección guardada en `ANYTHINGLLM_URL` (por defecto `http://localhost:2556`) y configura allí el proveedor y el modelo que compartirán los workspaces. Al ejecutar `apply`, la skill documenta `ANYTHINGLLM_URL` y `ANYTHINGLLM_API_KEY` como variables comentadas y vacías en el `.env.example` del proyecto. La skill requiere `ANYTHINGLLM_API_KEY`; genera la clave en AnythingLLM y escríbela en el `.env` local, sin compartirla en el chat. Cualquier proveedor que ofrezca la interfaz vale; elige comprobando dónde procesa los datos y cuánto cuesta. Si los documentos no deben salir de tu máquina o prefieres coste cero, usa Ollama local, que ejecuta el modelo en tu máquina. Los endpoints compatibles con OpenAI se conectan con Generic OpenAI, la URL raíz de la API y la clave: así se conectan la consola de opencode — endpoint https://opencode.ai/inference/openai/v1; puedes usar el plan Go o por creditos— y Ollama Cloud, endpoint https://ollama.com/v1 y sus modelos :cloud; puede usar por plan o por creditos.
 
 Los embeddings usan el motor local incluido en AnythingLLM; no necesitan una API externa. La configuración del proveedor y del modelo se guarda en el servidor, no en cada workspace.
+
+## Modo de chat y búsqueda
+
+`apply` crea los workspaces nuevos en modo `chat` con 10 fragmentos de contexto. Para cambiar el modo o el número de fragmentos, abre el workspace en la interfaz, pulsa el engranaje y edita **Chat Settings**. Los workspaces existentes se reutilizan sin cambiar sus ajustes.
+
+La API de creación del workspace no permite configurar la preferencia de búsqueda. Para probar una recuperación más precisa, cambia manualmente **Search Preference** a **Accuracy Optimized** en los ajustes del workspace, bajo **Vector Database Settings**. Esta opción está disponible con LanceDB.
+
+El modo `query` es la alternativa estricta: responde solo con la información de los documentos y avisa cuando no encuentra información relevante. El modo `automatic` o el agente puede navegar por la web en vez de limitarse al workspace. Usa `query` cuando la respuesta tenga que basarse solo en los documentos cargados.
 
 ## Documentos sincronizados
 
@@ -33,6 +41,6 @@ Para eliminar el servidor compartido, quita a mano el contenedor y el volumen `a
 
 ## AnythingLLM Desktop y Docker
 
-AnythingLLM Desktop es una aplicación de uso personal, fuera del paquete. También usa el puerto 3001, pero no ofrece la interfaz web del servidor que administra la skill; si ocupa ese puerto, la skill puede elegir otro para el servidor.
+AnythingLLM Desktop es una aplicación de uso personal, fuera del paquete. Usa el puerto 3001 —que por eso no es el puerto del servidor del paquete—, pero no ofrece la interfaz web del servidor que administra la skill; si el puerto propio de esta estuviera ocupado, la skill elige otro.
 
 En empresas grandes, Docker Desktop puede ser de pago. Colima, Rancher Desktop y Podman son alternativas; elige una compatible con tu sistema y con la configuración de Docker que usa el proyecto.

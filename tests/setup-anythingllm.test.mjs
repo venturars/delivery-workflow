@@ -28,6 +28,7 @@ import {
   projectDocuments,
   redact,
   run,
+  setEnvExample,
   setEnvUrl,
   slugifyWorkspace,
   uploadFilename,
@@ -99,7 +100,8 @@ function fakeDocker({ daemon = true, container = null, occupied = {}, hooks = tr
   return { fn, calls };
 }
 
-// API de AnythingLLM doble: registra cada llamada, sirve las rutas del script y guarda subidas y borrados.
+// API de AnythingLLM doble: registra cada llamada, sirve las rutas del script y guarda subidas, borrados
+// y el cuerpo de cada creación de workspace.
 // `reject` responde por ruta con un rechazo ({ status, body }) o lanza como si no hubiera red ({ down: true }).
 // `acceptedFileTypes` fija la respuesta del collector de documentos ({ status, body }); con `notReadyTimes`
 // las primeras N llamadas a esa ruta responden 503 y el resto la respuesta fijada (200 por defecto).
@@ -121,6 +123,7 @@ function fakeApi({
   const removed = [];
   const deletes = [];
   const accepted = [];
+  const creates = [];
   let acceptedCalls = 0;
   const fn = async (url, opts = {}) => {
     const method = String(opts?.method ?? "GET").toUpperCase();
@@ -163,7 +166,10 @@ function fakeApi({
       embeddings.push(...JSON.parse(String(opts.body)).deletes);
       return json(200, { success: true });
     }
-    if (path === "/api/v1/workspace/new") return json(201, { workspace: { name: slug, slug } });
+    if (path === "/api/v1/workspace/new") {
+      creates.push({ body: JSON.parse(String(opts.body)), auth: opts?.headers?.Authorization ?? null });
+      return json(201, { workspace: { name: slug, slug } });
+    }
     const ws = /^\/api\/v1\/workspace\/([^/]+)$/.exec(path);
     if (ws) {
       const target = decodeURIComponent(ws[1]);
@@ -178,7 +184,7 @@ function fakeApi({
     }
     throw new Error(`ruta inesperada: ${method} ${path}`);
   };
-  return { fn, calls, uploads, embeddings, removed, deletes, accepted };
+  return { fn, calls, uploads, embeddings, removed, deletes, accepted, creates };
 }
 
 // Repo con los hooks de verdad instalados y, opcionalmente, inventario de docs-rag y estado de sincronización.
@@ -291,12 +297,12 @@ test("detect_authenticates_with_env_key_without_exposing_it", async () => {
     files: { "README.md": "# Demo\n" },
   });
   writeState(root, { workspace: SLUG, updated: "2026-12-17T10:00:00.000Z", documents: {} });
-  const docker = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:3001->3001/tcp" } });
+  const docker = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:2556->3001/tcp" } });
   const api = fakeApi({ workspaceExists: true, documents: [] });
   const out = await run(["detect", "--root", root], { probe: docker.fn, fetchFn: api.fn });
   assert.ok(!out.includes(KEY), "la salida no lleva la clave");
   const r = JSON.parse(out);
-  assert.deepEqual([r.docker.daemon.ok, r.container.exists, r.container.running, r.container.port], [true, true, true, 3001]);
+  assert.deepEqual([r.docker.daemon.ok, r.container.exists, r.container.running, r.container.port], [true, true, true, 2556]);
   assert.deepEqual([r.port.occupied, r.port.ours, r.port.owner], [true, true, CONTAINER_NAME], "el contenedor administrado en su puerto es nuestro");
   assert.deepEqual([r.auth.checked, r.auth.ok, r.auth.status], [true, true, 200]);
   assert.equal(r.system.ok, true);
@@ -324,13 +330,13 @@ test("apply_creates_or_reuses_container_workspace_and_hooks", async () => {
   const runCall = docker.calls.find((c) => c.args[0] === "run");
   assert.ok(runCall, "crea el contenedor");
   const args = runCall.args;
-  assert.ok(args.includes("127.0.0.1:3001:3001"), "publicado solo en loopback");
+  assert.ok(args.includes("127.0.0.1:2556:3001"), "publicado solo en loopback en el puerto propio");
   assert.ok(args.some((a, i) => args[i - 1] === "--restart" && a === "unless-stopped"));
   assert.ok(args.includes(`${VOLUME_NAME}:/app/server/storage`), "volumen con nombre");
   assert.ok(args.includes("STORAGE_DIR=/app/server/storage") && args.includes("UID=1000") && args.includes("GID=1000"));
   assert.ok(args.includes(IMAGE) && !args.join(" ").includes(":latest"), "imagen fijada, sin latest");
   assert.ok(args.includes(ENTRYPOINT_WRAPPER), "el .env del contenedor enlaza al del volumen");
-  assert.deepEqual([r.url.port, r.url.changed, r.url.envFile.result], [3001, false, "unchanged"]);
+  assert.deepEqual([r.url.port, r.url.changed, r.url.envFile.result], [2556, true, "updated"], "la URL se escribe siempre, no solo si difiere del default");
   assert.deepEqual([r.workspace.slug, r.workspace.result], [SLUG, "created"]);
   assert.equal(r.hooks.ok, true);
   assert.ok(docker.calls.some((c) => c.cmd === "bash" && c.args[0].endsWith("commit-changes/scripts/install-git-hooks.sh")), "instala los hooks");
@@ -345,7 +351,7 @@ test("apply_creates_or_reuses_container_workspace_and_hooks", async () => {
   assert.deepEqual(r.warnings, []);
   const state = readState(root);
   assert.deepEqual([state.workspace, state.trigger, state.outcome], [SLUG, "apply", "synced"]);
-  assert.equal(readFileSync(join(root, ".env"), "utf8"), `ANYTHINGLLM_API_KEY=${KEY}\n`, "el .env queda igual");
+  assert.equal(readFileSync(join(root, ".env"), "utf8"), `ANYTHINGLLM_API_KEY=${KEY}\nANYTHINGLLM_URL=http://127.0.0.1:2556\n`, "el .env queda con la clave de la persona y la URL escrita");
   // Un segundo proyecto de la misma máquina reutiliza el contenedor y crea su propio workspace (punto 4).
   const otro = project({
     env: `ANYTHINGLLM_API_KEY=${KEY}\n`,
@@ -358,6 +364,9 @@ test("apply_creates_or_reuses_container_workspace_and_hooks", async () => {
   const b = JSON.parse(await run(["apply", "--root", otro], { probe: dockerB.fn, fetchFn: apiB.fn, sleep: async () => {} }));
   assert.equal(b.container.result, "reused");
   assert.ok(!dockerB.calls.some((c) => c.args[0] === "run"), "no crea otro contenedor");
+  // Un contenedor de otra época en 3001 se reusa con su puerto y la URL fija ese puerto en el .env (migración).
+  assert.deepEqual([b.url.port, b.url.changed, b.url.envFile.result], [3001, true, "updated"]);
+  assert.match(readFileSync(join(otro, ".env"), "utf8"), /^ANYTHINGLLM_URL=http:\/\/127\.0\.0\.1:3001$/m, "la URL del .env sigue al contenedor existente");
   assert.deepEqual([b.workspace.slug, b.workspace.result], ["otro-app", "created"]);
   assert.ok(apiB.uploads.every((u) => u.addToWorkspaces === "otro-app"), "cada proyecto solo ve sus documentos");
   // Sin clave en el .env: prepara el contenedor, dice qué falta y para antes del workspace (RF-03).
@@ -370,7 +379,7 @@ test("apply_creates_or_reuses_container_workspace_and_hooks", async () => {
   );
   assert.ok(dockerSinClave.calls.some((c) => c.args[0] === "run"), "crea el contenedor aunque falte la clave");
   assert.equal(apiSinClave.calls.length, 0, "no llama a la API: se detiene antes del workspace");
-  await assert.rejects(run(["apply", "--root", project({ gitignore: ".env\n" })], { probe: dockerSinClave.fn, fetchFn: apiSinClave.fn }), /Falta \.env en la raíz/);
+  await assert.rejects(run(["apply", "--root", project({ gitignore: ".env\n" })], { probe: dockerSinClave.fn, fetchFn: apiSinClave.fn }), /Falta ANYTHINGLLM_API_KEY en el \.env/);
 });
 
 test("apply_is_idempotent", async () => {
@@ -385,7 +394,7 @@ test("apply_is_idempotent", async () => {
   );
   assert.equal(first.container.result, "created");
   // Segunda pasada con el contenedor en marcha y el workspace existente: converge sin duplicar nada.
-  const docker = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:3001->3001/tcp" } });
+  const docker = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:2556->3001/tcp" } });
   const api = fakeApi({ workspaceExists: true, documents: [] });
   const again = JSON.parse(await run(["apply", "--root", root], { probe: docker.fn, fetchFn: api.fn, sleep: async () => {} }));
   assert.equal(again.container.result, "reused");
@@ -508,12 +517,13 @@ test("upload_replaces_workspace_document_with_same_route_without_local_state", a
 
 test("detect_refuses_unmanaged_anythingllm_and_apply_chooses_free_port", async () => {
   // La URL solo vale por http, loopback y con puerto.
-  assert.deepEqual(parseAnythingLlmUrl("http://127.0.0.1:3001"), { url: DEFAULT_URL, port: 3001 });
+  assert.deepEqual(parseAnythingLlmUrl("http://127.0.0.1:3001"), { url: "http://127.0.0.1:3001", port: 3001 });
   assert.deepEqual(parseAnythingLlmUrl("http://localhost:3005"), { url: "http://127.0.0.1:3005", port: 3005 });
   for (const bad of ["https://127.0.0.1:3001", "http://0.0.0.0:3001", "http://127.0.0.1", "no-es-url"]) {
     assert.throws(() => parseAnythingLlmUrl(bad), SetupAnythingLlmError, bad);
   }
-  // Un AnythingLLM ajeno (p. ej. Desktop) en el 3001: no se adopta ni se consulta su API (CB-02).
+  // Un AnythingLLM ajeno en el puerto por defecto: no se adopta ni se consulta su API (CB-02).
+  // El Desktop de AnythingLLM vive en 3001, que ya no es el puerto del paquete.
   const root = project({
     env: `ANYTHINGLLM_API_KEY=${KEY}\n`,
     gitignore: ".env\n",
@@ -521,20 +531,20 @@ test("detect_refuses_unmanaged_anythingllm_and_apply_chooses_free_port", async (
   });
   const api = fakeApi({ workspaceExists: true });
   const r = JSON.parse(
-    await run(["detect", "--root", root], { probe: fakeDocker({ occupied: { 3001: "AnythingLLM" } }).fn, fetchFn: api.fn }),
+    await run(["detect", "--root", root], { probe: fakeDocker({ occupied: { 2556: "AnythingLLM" } }).fn, fetchFn: api.fn }),
   );
   assert.deepEqual([r.port.occupied, r.port.ours, r.port.owner], [true, false, "AnythingLLM"]);
-  assert.equal(r.port.alternativePort, 3002);
+  assert.equal(r.port.alternativePort, 2557);
   assert.equal(r.auth.checked, false);
   assert.match(r.auth.detail, /lo ocupa otro servicio \(AnythingLLM\)/);
   assert.equal(api.calls.length, 0, "no consulta la API de un servidor ajeno");
-  // Con otro programa en el 3001, apply elige el primer puerto libre (CB-02).
-  const docker = fakeDocker({ occupied: { 3001: "python" } });
+  // Con el default ocupado por otro programa, apply elige el primer puerto libre (CB-02).
+  const docker = fakeDocker({ occupied: { 2556: "python" } });
   const a = JSON.parse(await run(["apply", "--root", root], { probe: docker.fn, fetchFn: fakeApi().fn, sleep: async () => {} }));
   assert.equal(a.container.result, "created");
-  assert.ok(docker.calls.find((c) => c.args[0] === "run").args.includes("127.0.0.1:3002:3001"), "publica el puerto libre en loopback");
-  assert.deepEqual([a.url.port, a.url.changed], [3002, true]);
-  assert.match(readFileSync(join(root, ".env"), "utf8"), /^ANYTHINGLLM_URL=http:\/\/127\.0\.0\.1:3002$/m);
+  assert.ok(docker.calls.find((c) => c.args[0] === "run").args.includes("127.0.0.1:2557:3001"), "publica el puerto libre en loopback");
+  assert.deepEqual([a.url.port, a.url.changed], [2557, true]);
+  assert.match(readFileSync(join(root, ".env"), "utf8"), /^ANYTHINGLLM_URL=http:\/\/127\.0\.0\.1:2557$/m);
 });
 
 test("apply_updates_only_anythingllm_url_and_preserves_env_lines", async () => {
@@ -546,7 +556,7 @@ test("apply_updates_only_anythingllm_url_and_preserves_env_lines", async () => {
     text: "A=1\r\nANYTHINGLLM_URL=http://127.0.0.1:3002\r\nB=2\r\n",
     result: "updated",
   });
-  // End to end: con el 3001 ocupado por otro programa, apply reescribe solo la línea de la URL.
+  // End to end: la URL configurada (3001) está ocupada por otro programa y apply reescribe solo esa línea.
   const envBefore = ["# comentario del proyecto", `ANYTHINGLLM_API_KEY=${KEY}`, "OTRA_VAR=se queda", "ANYTHINGLLM_URL=http://127.0.0.1:3001"].join("\n");
   const root = project({
     env: envBefore,
@@ -1229,7 +1239,7 @@ test("hooks_do_not_modify_check_status_contract", () => {
 // --- Escenario 12: Aplicar antes de configurar la clave ---
 
 test("apply_without_api_key_starts_container_before_workspace", async () => {
-  // Falta el .env y .gitignore no lo protege: crea el contenedor, avisa y dice qué falta (RF-03).
+  // Sin .env y .gitignore sin protegerlo: crea el contenedor, escribe la línea de URL y culpa de la clave (RF-03).
   const sinEnv = project({ gitignore: "node_modules\n" });
   const dockerCrea = fakeDocker();
   const apiNada = fakeApi();
@@ -1237,12 +1247,14 @@ test("apply_without_api_key_starts_container_before_workspace", async () => {
     run(["apply", "--root", sinEnv], { probe: dockerCrea.fn, fetchFn: apiNada.fn }),
     (e) =>
       e instanceof SetupAnythingLlmError && e.code === 2 &&
-      /Falta \.env en la raíz del proyecto/.test(e.message) &&
+      /Falta ANYTHINGLLM_API_KEY en el \.env/.test(e.message) &&
       /\.env no está en \.gitignore/.test(e.message) &&
       /no se ha creado el workspace/.test(e.message),
   );
   assert.ok(dockerCrea.calls.some((c) => c.args[0] === "run"), "crea el contenedor antes de exigir la clave");
-  assert.equal(apiNada.calls.length, 0, "sin .env no llama a la API");
+  assert.equal(apiNada.calls.length, 0, "sin clave no llama a la API");
+  assert.match(readFileSync(join(sinEnv, ".env"), "utf8"), /^ANYTHINGLLM_URL=http:\/\/127\.0\.0\.1:2556$/m, "la URL se escribe aunque falte la clave");
+  assert.ok(!readFileSync(join(sinEnv, ".env"), "utf8").includes(API_KEY_VAR), "la clave la escribe la persona, no apply");
   assert.ok(!existsSync(join(sinEnv, ".git", STATE_FILE)), "no deja estado de sincronización");
   // Contenedor parado y .env sin clave: lo arranca y se detiene antes del workspace.
   const sinClave = project({ env: "OTRA=1\n", gitignore: ".env\n" });
@@ -1264,8 +1276,9 @@ test("apply_with_api_key_continues_to_workspace", async () => {
   // La pasada sin clave dejó el contenedor listo; al escribir la clave, apply continúa hasta el workspace.
   const root = project({ gitignore: ".env\n", remote: "https://github.com/venturars/delivery-workflow.git", files: { "README.md": "# Demo\n" } });
   const dockerPre = fakeDocker();
-  await assert.rejects(run(["apply", "--root", root], { probe: dockerPre.fn, fetchFn: fakeApi().fn }), /Falta \.env en la raíz/);
+  await assert.rejects(run(["apply", "--root", root], { probe: dockerPre.fn, fetchFn: fakeApi().fn }), /Falta ANYTHINGLLM_API_KEY en el \.env/);
   assert.ok(dockerPre.calls.some((c) => c.args[0] === "run"), "la pasada sin clave prepara el contenedor");
+  assert.match(readFileSync(join(root, ".env"), "utf8"), /^ANYTHINGLLM_URL=http:\/\/127\.0\.0\.1:2556$/m, "la pasada sin clave deja la URL escrita");
   // La persona escribe la clave a mano en el .env y repite apply.
   writeFileSync(join(root, ".env"), `ANYTHINGLLM_API_KEY=${KEY}\n`);
   const dockerUp = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:3001->3001/tcp" } });
@@ -1279,5 +1292,193 @@ test("apply_with_api_key_continues_to_workspace", async () => {
   assert.ok(api.calls.some((c) => c.method === "POST" && c.path === "/api/v1/workspace/new"), "continúa hasta crear el workspace");
   assert.equal(r.hooks.ok, true);
   assert.equal(r.sync.outcome, "synced");
-  assert.equal(readFileSync(join(root, ".env"), "utf8"), `ANYTHINGLLM_API_KEY=${KEY}\n`, "el .env queda como lo dejó la persona");
+  assert.equal(readFileSync(join(root, ".env"), "utf8"), `ANYTHINGLLM_API_KEY=${KEY}\nANYTHINGLLM_URL=http://127.0.0.1:3001\n`, "el .env gana la URL del contenedor reusado");
+});
+
+test("apply_reloads_everything_when_it_creates_the_workspace", async () => {
+  // Estado al día de una vida anterior + workspace borrado (p. ej., volumen nuevo): apply crea el
+  // workspace vacío y la carga inicial es completa; el estado viejo describe un workspace que ya no está.
+  const root = project({
+    env: `ANYTHINGLLM_API_KEY=${KEY}\n`,
+    gitignore: ".env\n",
+    remote: "https://github.com/venturars/delivery-workflow.git",
+    files: { "README.md": "# Demo\n", "docs/guia.md": "# Guía\n" },
+  });
+  const docker = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:3001->3001/tcp" } });
+  // Primera vida: el workspace existe y queda estado al día.
+  const vida1 = fakeApi({ workspaceExists: true, documents: [] });
+  const out1 = JSON.parse(await run(["apply", "--root", root], { probe: docker.fn, fetchFn: vida1.fn, sleep: async () => {} }));
+  assert.equal(out1.workspace.result, "reused");
+  assert.deepEqual(out1.sync.paths.added.sort(), ["README.md", "docs/guia.md"], "la primera carga sube todo");
+  const state1 = JSON.parse(readFileSync(join(root, ".git", STATE_FILE), "utf8"));
+  assert.equal(Object.keys(state1.documents).length, 2, "queda estado con las dos rutas");
+  // Volumen borrado: el workspace ya no existe, apply lo crea y debe recargar aunque el estado diga «sincronizado».
+  const volumenNuevo = fakeApi({ workspaceExists: false });
+  const out2 = JSON.parse(await run(["apply", "--root", root], { probe: docker.fn, fetchFn: volumenNuevo.fn, sleep: async () => {} }));
+  assert.equal(out2.workspace.result, "created");
+  assert.equal(out2.sync.outcome, "synced");
+  assert.deepEqual(out2.sync.paths.added.sort(), ["README.md", "docs/guia.md"], "al crear el workspace recarga todo, no «sin cambios»");
+  assert.deepEqual(out2.sync.files.added, 2);
+  assert.equal(volumenNuevo.uploads.length, 2, "la API recibe las dos subidas");
+  // Workspace reusado: la comparación incremental sigue igual y no resube nada.
+  const state2 = JSON.parse(readFileSync(join(root, ".git", STATE_FILE), "utf8"));
+  const documents = Object.entries(state2.documents).map(([rel, entry]) => ({ docpath: entry.location, metadata: { docSource: rel } }));
+  const reuso = fakeApi({ workspaceExists: true, documents });
+  const out3 = JSON.parse(await run(["apply", "--root", root], { probe: docker.fn, fetchFn: reuso.fn, sleep: async () => {} }));
+  assert.equal(out3.workspace.result, "reused");
+  assert.deepEqual(out3.sync.files, { added: 0, updated: 0, deleted: 0 }, "un workspace reusado no fuerza la recarga");
+  assert.equal(reuso.uploads.length, 0, "no vuelve a subir lo que ya está");
+});
+
+// --- Configuración inicial: plantilla de .env.example, ajustes del workspace, clave y reintento ---
+
+test("apply_documents_env_example_idempotently", async () => {
+  // La unidad de escritura: crea el fichero, conserva lo propio y no duplica (RF-01, CB-01).
+  const created = setEnvExample(null);
+  assert.equal(created.result, "created");
+  for (const name of [URL_VAR, API_KEY_VAR]) {
+    assert.match(created.text, new RegExp(`^# ${name}=$`, "m"), `${name} comentada y vacía`);
+    assert.doesNotMatch(created.text, new RegExp(`^${name}=`, "m"), `${name} no se declara activa`);
+  }
+  // La variable ya declarada, aunque sea activa, no se duplica: solo se añade la que falta.
+  const own = "# Config del proyecto\r\nANYTHINGLLM_URL=http://127.0.0.1:3001\r\nOTRA=se queda\r\n";
+  const partial = setEnvExample(own);
+  assert.equal(partial.result, "updated");
+  assert.ok(partial.text.startsWith(own), "las líneas previas quedan byte a byte, también con CRLF");
+  assert.doesNotMatch(partial.text, /^# ANYTHINGLLM_URL=$/m, "no añade la variable que ya está declarada");
+  assert.match(partial.text, /^# ANYTHINGLLM_API_KEY=$/m, "solo añade la que falta");
+  // Repetir la operación con todo documentado no cambia nada.
+  assert.deepEqual(setEnvExample(partial.text), { text: partial.text, result: "unchanged" });
+  // End to end: sin .env.example lo crea; con contenido propio lo conserva; al repetir, no añade nada.
+  const root = project({
+    env: `ANYTHINGLLM_API_KEY=${KEY}\n`,
+    gitignore: ".env\n",
+    remote: "https://github.com/venturars/delivery-workflow.git",
+    files: { "README.md": "# Demo\n" },
+  });
+  const first = JSON.parse(await run(["apply", "--root", root], { probe: fakeDocker().fn, fetchFn: fakeApi().fn, sleep: async () => {} }));
+  assert.deepEqual(first.envExample, { path: ".env.example", result: "created" });
+  const example = readFileSync(join(root, ".env.example"), "utf8");
+  assert.ok(!example.includes(KEY), "la plantilla no lleva valores (RNF-01)");
+  for (const name of [URL_VAR, API_KEY_VAR]) {
+    assert.equal(example.match(new RegExp(`^# ${name}=$`, "gm")).length, 1, `${name} documentada una sola vez`);
+    assert.doesNotMatch(example, new RegExp(`^${name}=`, "m"), `${name} no queda activa`);
+  }
+  assert.equal(readFileSync(join(root, ".env"), "utf8"), `ANYTHINGLLM_API_KEY=${KEY}\nANYTHINGLLM_URL=http://127.0.0.1:2556\n`, "el .env siempre lleva la URL del proyecto");
+  const plantilla = "# Plantilla propia\nDATABASE_URL=postgres://local\n";
+  const conContenido = project({
+    env: `ANYTHINGLLM_API_KEY=${KEY}\n`,
+    gitignore: ".env\n",
+    remote: "https://github.com/venturars/delivery-workflow.git",
+    files: { "README.md": "# Demo\n", ".env.example": plantilla },
+  });
+  const second = JSON.parse(await run(["apply", "--root", conContenido], { probe: fakeDocker().fn, fetchFn: fakeApi().fn, sleep: async () => {} }));
+  assert.equal(second.envExample.result, "updated");
+  const kept = readFileSync(join(conContenido, ".env.example"), "utf8");
+  assert.ok(kept.startsWith(plantilla), "el contenido propio se conserva");
+  const dockerUp = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:3001->3001/tcp" } });
+  const apiUp = fakeApi({ workspaceExists: true, documents: [] });
+  const third = JSON.parse(await run(["apply", "--root", conContenido], { probe: dockerUp.fn, fetchFn: apiUp.fn, sleep: async () => {} }));
+  assert.equal(third.envExample.result, "unchanged");
+  assert.equal(readFileSync(join(conContenido, ".env.example"), "utf8"), kept, "la repetición no añade ni altera nada");
+});
+
+test("apply_creates_configured_workspace_and_preserves_existing_settings", async () => {
+  const root = project({
+    env: `ANYTHINGLLM_API_KEY=${KEY}\n`,
+    gitignore: ".env\n",
+    remote: "https://github.com/venturars/delivery-workflow.git",
+    files: { "README.md": "# Demo\n" },
+  });
+  const docker = fakeDocker();
+  const api = fakeApi();
+  const out = await run(["apply", "--root", root], { probe: docker.fn, fetchFn: api.fn, sleep: async () => {} });
+  assert.ok(!out.includes(KEY), "la salida no lleva la clave");
+  const r = JSON.parse(out);
+  // El workspace nuevo se pide con el modo chat y 10 fragmentos (RF-02); el primer apply
+  // crea también al reconstruir el sync y toda creación lleva los mismos ajustes.
+  assert.equal(r.workspace.result, "created");
+  assert.ok(api.creates.length > 0, "se pide la creación del workspace");
+  for (const c of api.creates) {
+    assert.deepEqual(c.body, { name: SLUG, chatMode: "chat", topN: 10 }, "la creación pide el modo chat y 10 fragmentos");
+    assert.equal(c.auth, `Bearer ${KEY}`, "la creación se autentica con la clave del .env");
+  }
+  // El workspace ya existe: se reutiliza sin enviar ajustes ni tocar el contenedor (RF-02, RNF-02).
+  const dockerUp = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:3001->3001/tcp" } });
+  const apiUp = fakeApi({ workspaceExists: true, documents: [] });
+  const again = JSON.parse(await run(["apply", "--root", root], { probe: dockerUp.fn, fetchFn: apiUp.fn, sleep: async () => {} }));
+  assert.deepEqual([again.workspace.slug, again.workspace.result], [SLUG, "reused"]);
+  assert.equal(apiUp.creates.length, 0, "no vuelve a crear el workspace existente");
+  assert.ok(apiUp.calls.every((c) => c.method === "GET"), "el reuse no envía ninguna actualización de ajustes");
+  assert.ok(!dockerUp.calls.some((c) => ["run", "start", "rm"].includes(c.args[0])), "el contenedor no se toca");
+});
+
+test("apply_reports_missing_key_after_alternative_port", async () => {
+  // Sin .env y con el default ocupado: apply elige 2557, crea .env con la URL y culpa de la clave, no del fichero (RF-03).
+  const root = project({ gitignore: ".env\n", remote: "https://github.com/venturars/delivery-workflow.git", files: { "README.md": "# Demo\n" } });
+  const docker = fakeDocker({ occupied: { 2556: "python" } });
+  const api = fakeApi();
+  await assert.rejects(
+    run(["apply", "--root", root], { probe: docker.fn, fetchFn: api.fn }),
+    (e) =>
+      e instanceof SetupAnythingLlmError && e.code === 2 &&
+      /Falta ANYTHINGLLM_API_KEY en el \.env/.test(e.message) &&
+      !/Falta \.env en la raíz/.test(e.message),
+  );
+  assert.equal(api.calls.length, 0, "sin clave no llama a la API");
+  assert.ok(docker.calls.find((c) => c.args[0] === "run").args.includes("127.0.0.1:2557:3001"), "el contenedor usa el puerto libre");
+  const envAfter = readFileSync(join(root, ".env"), "utf8");
+  assert.match(envAfter, /^ANYTHINGLLM_URL=http:\/\/127\.0\.0\.1:2557$/m, "el .env recién creado lleva la URL elegida");
+  assert.ok(!envAfter.includes(API_KEY_VAR), "la clave la escribe la persona, no apply (RNF-01)");
+  // Esa misma ejecución documenta el .env.example (RF-01).
+  assert.match(readFileSync(join(root, ".env.example"), "utf8"), /^# ANYTHINGLLM_API_KEY=$/m);
+  // Con .env propio sin clave: conserva sus líneas y sigue señalando la clave, no al fichero.
+  const conEnv = project({ env: "# propio\nOTRA=se queda\n", gitignore: ".env\n", remote: "https://github.com/venturars/delivery-workflow.git" });
+  await assert.rejects(
+    run(["apply", "--root", conEnv], { probe: fakeDocker({ occupied: { 2556: "python" } }).fn, fetchFn: fakeApi().fn }),
+    (e) => e instanceof SetupAnythingLlmError && e.code === 2 && /Falta ANYTHINGLLM_API_KEY en el \.env/.test(e.message),
+  );
+  assert.equal(
+    readFileSync(join(conEnv, ".env"), "utf8"),
+    "# propio\nOTRA=se queda\nANYTHINGLLM_URL=http://127.0.0.1:2557\n",
+    "el .env conserva sus líneas y gana solo la URL del puerto elegido",
+  );
+});
+
+test("apply_retry_failure_is_not_counted_as_updated", async () => {
+  const root = project({
+    env: `ANYTHINGLLM_API_KEY=${KEY}\n`,
+    gitignore: ".env\n",
+    remote: "https://github.com/venturars/delivery-workflow.git",
+    files: { "README.md": "# Demo\n", "docs/vacio.md": "" },
+  });
+  writeState(root, {
+    workspace: SLUG,
+    commit: null,
+    documents: {
+      "README.md": { hash: hash(root, "README.md"), location: "custom-documents/README.md.txt" },
+      "docs/vacio.md": { hash: hash(root, "docs/vacio.md"), failed: "HTTP 500" },
+    },
+  });
+  // apply reintenta el fichero en failed y el collector vuelve a rechazarlo (RF-04, CB-02).
+  const docker = fakeDocker({ container: { status: "Up 2 hours", image: IMAGE, ports: "127.0.0.1:3001->3001/tcp" } });
+  const api = fakeApi({ workspaceExists: true, reject: { "docs/vacio.md": { status: 500, body: { success: false } } } });
+  const out = await run(["apply", "--root", root], { probe: docker.fn, fetchFn: api.fn, sleep: async () => {} });
+  assert.ok(!out.includes(KEY), "la salida no lleva la clave");
+  const r = JSON.parse(out);
+  assert.equal(r.sync.outcome, "synced");
+  assert.deepEqual(api.uploads.map((u) => u.rel), ["docs/vacio.md"], "sí se reintenta la subida");
+  // El reintento rechazado no se cuenta ni se lista como actualizado en el JSON.
+  assert.deepEqual(r.sync.files, { added: 0, updated: 0, deleted: 0 });
+  assert.deepEqual(r.sync.paths, { added: [], updated: [], deleted: [] });
+  assert.deepEqual(r.sync.failed, { count: 1, paths: ["docs/vacio.md"] });
+  // El log usa los mismos recuentos: el fichero queda solo como failed.
+  const log = readFileSync(join(root, ".git", LOG_FILE), "utf8");
+  assert.match(log, /apply sincronizado: sin cambios, failed 1 \(docs\/vacio\.md\)/);
+  assert.doesNotMatch(log, /actualizados? 1/);
+  // El estado conserva el fallo con el hash vigente y el documento subido antes sigue intacto.
+  const state = readState(root);
+  assert.equal(state.documents["docs/vacio.md"].hash, hash(root, "docs/vacio.md"));
+  assert.match(state.documents["docs/vacio.md"].failed, /HTTP 500/);
+  assert.ok(state.documents["README.md"].location.startsWith("custom-documents/README.md"));
 });

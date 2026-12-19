@@ -211,6 +211,14 @@ El fichero `docs/ARCHITECTURE.md` del proyecto, que dice dónde va cada capa y q
 **Verificación de fronteras**:
 La comprobación automática de que los imports respetan las capas del mapa. La herramienta y el comando los elige cada proyecto y se anotan en `docs/ARCHITECTURE.md`.
 
+**Mapa del repo**:
+La página `.repo-map/index.html` que la skill `repo-map` escribe a petición de la persona: flujos, ficheros, capas, glosario y quiz del repositorio, con cada afirmación anclada a un `fichero:línea` validado. No es el mapa de capas: ese es documentación del proyecto. Ningún momento del flujo lo requiere.
+_Evitar_: map, documentación generada
+
+**Ficha**:
+La página `.repo-map/change.html` que la skill `repo-map` escribe sobre un cambio o una pull request: qué toca, cómo se conecta con el resto, qué puede afectar y qué conviene comprobar. La pide la persona; ningún momento del flujo la requiere ni la espera.
+_Evitar_: reporte (ya existe en el ciclo), resumen del cambio
+
 **Say it straight**:
 Skill del paquete que fija la prosa en español de issues, spec, PRs y docs: declarativa, sin relleno defensivo. No rige commits ni el chat del orquestador. **Fuera de esto** en una issue es alcance, no disclaimer.
 _Evitar_: prose, copywriting

@@ -23,6 +23,9 @@ export const SONAR_TOKEN_VAR = "SONAR_TOKEN";
 export const PROPERTIES_REL = "sonar-project.properties";
 export const COMPOSE_REL = "docker-compose.sonarqube.yml";
 export const SERVER_URL = "http://localhost:9000";
+export const SCANNER_SERVER_URL = "http://sonarqube:9000";
+export const SCANNERWORK_DIR = ".scannerwork";
+export const SCANNERWORK_IGNORE_REL = ".scannerwork/.gitignore";
 export const START_CMD = `docker compose -f ${COMPOSE_REL} up -d`;
 export const SCAN_CMD = `docker compose -f ${COMPOSE_REL} run --rm sonar-scanner`;
 export const NODE_COVERAGE_CMD =
@@ -176,10 +179,25 @@ export function parseEnv(text) {
     if (!m) continue;
     const value = m[2].trim();
     const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
-    const plain = quoted ? quoted[2] : value.replace(/\s+#.*$/, "").trim();
+    const plain = quoted ? quoted[2] : value.replace(/(?:^|\s+)#.*$/, "").trim();
     if (plain !== "") values[m[1]] = plain;
   }
   return values;
+}
+
+// Estado de SONAR_TOKEN en el texto de un .env: set (con valor), empty (clave vacía) o absent (sin clave).
+export function envTokenState(text) {
+  let state = "absent";
+  for (const raw of String(text ?? "").replace(/\r/g, "").split("\n")) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(raw);
+    if (!m || m[1] !== SONAR_TOKEN_VAR) continue;
+    const value = m[2].trim();
+    const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
+    const plain = quoted ? quoted[2] : value.replace(/(?:^|\s+)#.*$/, "").trim();
+    if (plain !== "") return "set";
+    state = "empty";
+  }
+  return state;
 }
 
 // Lee solo SONAR_TOKEN y nunca lo imprime.
@@ -189,10 +207,27 @@ export function loadEnv(root) {
   try {
     text = readFileSync(path, "utf8");
   } catch (e) {
-    if (e.code === "ENOENT") return { exists: false, sonarToken: null };
+    if (e.code === "ENOENT") return { exists: false, sonarToken: null, sonarTokenState: "absent" };
     throw e;
   }
-  return { exists: true, sonarToken: parseEnv(text)[SONAR_TOKEN_VAR] ?? null };
+  return { exists: true, sonarToken: parseEnv(text)[SONAR_TOKEN_VAR] ?? null, sonarTokenState: envTokenState(text) };
+}
+
+// Añade SONAR_TOKEN= vacío al final si la clave falta; conserva el resto y nunca escribe un valor.
+export function upsertEnvToken(text) {
+  const current = text === null || text === undefined ? "" : String(text);
+  if (text !== null && text !== undefined && envTokenState(current) !== "absent") return current;
+  const prefix = current === "" || current.endsWith("\n") ? current : `${current}\n`;
+  return `${prefix}# ${MARK}\n${SONAR_TOKEN_VAR}=\n`;
+}
+
+// Documenta SONAR_TOKEN comentado en .env.example sin valor; conserva el texto si ya lo menciona.
+export function ensureEnvExample(text) {
+  const current = text === null || text === undefined ? null : String(text);
+  if (current !== null && current.includes(SONAR_TOKEN_VAR)) return current;
+  const base = current === null ? "# Copia este fichero como `.env`.\n" : current;
+  const prefix = base === "" || base.endsWith("\n") ? base : `${base}\n`;
+  return `${prefix}# SonarQube local: genera el token en My Account -> Security y pégalo en tu .env como valor de ${SONAR_TOKEN_VAR}. Este fichero versionado no lleva valor.\n# ${SONAR_TOKEN_VAR}=\n`;
 }
 
 // --- Validaciones ---
@@ -302,6 +337,23 @@ function writeOne({ root, rel, source, values = {} }) {
   return { path: rel, result };
 }
 
+// Pre-crea .scannerwork/ con un .gitignore interno gestionado (* y marca de la skill).
+export function ensureScannerwork(root) {
+  const rendered = render("*\n", {}, ".gitignore");
+  const target = join(root, SCANNERWORK_IGNORE_REL);
+  const existing = readIfExists(target);
+  const state = fileState(existing);
+  let result;
+  if (state === "editado") result = "conservado";
+  else if (state === "igual" && existing === rendered) result = "igual";
+  else result = state === "ausente" ? "creado" : "actualizado";
+  if (result === "creado" || result === "actualizado") {
+    mkdirSync(join(root, SCANNERWORK_DIR), { recursive: true });
+    writeFileSync(target, rendered);
+  }
+  return { path: SCANNERWORK_IGNORE_REL, result };
+}
+
 // Quita un fichero con la marca íntegra; los editados o sin marca se conservan con aviso.
 function removeOne(root, rel) {
   const target = join(root, rel);
@@ -367,14 +419,84 @@ async function getJson(fetchFn, url, headers = {}) {
   return { status: response.status, body };
 }
 
+// Dueño del puerto 9000: managed (compose de este proyecto), other-compose, foreign, none o unknown.
+// Consulta docker ps/inspect; tolera que el daemon o la inspección no respondan.
+export async function serverOwnership({ root, probe = defaultProbe, httpResponds = false } = {}) {
+  let inspectable = false;
+  let containers = [];
+  let ps;
+  try {
+    ps = await probe("docker", ["ps", "--filter", "publish=9000", "-q"]);
+  } catch {
+    ps = { ok: false };
+  }
+  if (ps?.ok) {
+    const ids = String(ps.stdout ?? "").split(/\s+/).filter(Boolean);
+    if (ids.length === 0) {
+      inspectable = true;
+    } else {
+      let inspect;
+      try {
+        inspect = await probe("docker", ["inspect", ...ids]);
+      } catch {
+        inspect = { ok: false };
+      }
+      if (inspect?.ok) {
+        try {
+          const parsed = JSON.parse(String(inspect.stdout ?? ""));
+          const list = Array.isArray(parsed) ? parsed : [parsed];
+          if (list.every((c) => c && typeof c === "object")) {
+            inspectable = true;
+            containers = list.map((c) => {
+              const labels = c?.Config?.Labels ?? c?.Labels ?? {};
+              return {
+                project: labels["com.docker.compose.project"] ?? null,
+                workingDir: labels["com.docker.compose.project.working_dir"] ?? null,
+                service: labels["com.docker.compose.service"] ?? null,
+              };
+            });
+          }
+        } catch {
+          inspectable = false;
+        }
+      }
+    }
+  }
+  if (!inspectable) {
+    if (httpResponds) return { owner: "unknown", detail: "No se pudo comprobar con Docker qué contenedor publica el 9000: estado desconocido." };
+    return { owner: "none", detail: null };
+  }
+  const rootResolved = resolve(String(root ?? "."));
+  const isManaged = (c) => Boolean(c.workingDir) && Boolean(c.service) && c.service === "sonarqube" && resolve(c.workingDir) === rootResolved;
+  if (containers.some(isManaged)) return { owner: "managed", detail: null };
+  const other = containers.find((c) => c.project || c.workingDir);
+  if (other) {
+    const name = other.project ? ` (proyecto «${other.project}»)` : "";
+    return { owner: "other-compose", detail: `El 9000 lo publica un contenedor de otro compose${name}: no es el servidor de este proyecto.` };
+  }
+  if (containers.length > 0) return { owner: "foreign", detail: "El 9000 lo publica un contenedor sin etiquetas de compose: es un servicio ajeno." };
+  if (httpResponds) return { owner: "foreign", detail: "El 9000 responde sin un contenedor que lo explique: es un servicio ajeno." };
+  return { owner: "none", detail: null };
+}
+
 // Servidor local: /api/system/status con estado UP. No arranca nada.
-export async function serverState(fetchFn = globalThis.fetch) {
-  const url = SERVER_URL;
-  if (typeof fetchFn !== "function") return { url, up: false, motivo: "Este Node no trae fetch: usa Node 24 o superior." };
+export async function serverState({ url = SERVER_URL, root, probe = defaultProbe, fetchFn = globalThis.fetch } = {}) {
+  if (typeof fetchFn !== "function") {
+    const ownership = await serverOwnership({ root, probe, httpResponds: false });
+    return { url, up: false, owner: ownership.owner, motivo: "Este Node no trae fetch: usa Node 24 o superior." };
+  }
   const r = await getJson(fetchFn, `${url}/api/system/status`);
-  if (r.status === null) return { url, up: false, motivo: `No responde en ${url}: arráncalo con \`${START_CMD}\`.` };
-  if (r.status === 200 && r.body?.status === "UP") return { url, up: true, motivo: null };
-  return { url, up: false, motivo: `${url} responde, pero no está UP (estado ${String(r.body?.status ?? r.status)}).` };
+  const responded = r.status !== null;
+  const ownership = await serverOwnership({ root, probe, httpResponds: responded });
+  if (r.status === null) return { url, up: false, owner: ownership.owner, motivo: `No responde en ${url}: arráncalo con \`${START_CMD}\`.` };
+  if (r.status === 200 && r.body?.status === "UP") {
+    if (ownership.owner === "managed") return { url, up: true, owner: "managed", motivo: null };
+    if (ownership.owner === "other-compose" || ownership.owner === "foreign") {
+      return { url, up: true, owner: ownership.owner, motivo: `${ownership.detail} El 9000 responde un SonarQube que no es el de este proyecto: el token y el proyecto de este proyecto no están ahí.` };
+    }
+    return { url, up: true, owner: ownership.owner, motivo: "El 9000 responde, pero no se pudo comprobar con Docker qué contenedor lo publica (estado desconocido)." };
+  }
+  return { url, up: false, owner: ownership.owner, motivo: `${url} responde, pero no está UP (estado ${String(r.body?.status ?? r.status)}).` };
 }
 
 // Pares clave=valor de un .properties (sin comentarios).
@@ -403,6 +525,9 @@ function testsState(root, ecosystems) {
 
 export async function detectAll({ root, env, probe = defaultProbe, fetchFn = globalThis.fetch }) {
   const ecosystems = detectEcosystems(root);
+  const envInfo = env && env.sonarTokenState !== undefined ? env : loadEnv(root);
+  const sonarTokenState = envInfo.sonarTokenState ?? (envInfo.sonarToken !== null ? "set" : "absent");
+  const sonarTokenDetail = sonarTokenState === "empty" ? `Pega el token generado en SonarQube como valor de ${SONAR_TOKEN_VAR}= en el .env.` : null;
   return {
     ecosystems,
     files: {
@@ -411,9 +536,15 @@ export async function detectAll({ root, env, probe = defaultProbe, fetchFn = glo
       tests: testsState(root, ecosystems),
     },
     testsPresent: { python: hasUserTests(root, "python"), node: hasUserTests(root, "node") },
-    envFile: { exists: env.exists, sonarTokenInEnv: env.sonarToken !== null, envInGitignore: await envInGitignore(root) },
+    envFile: {
+      exists: envInfo.exists,
+      sonarTokenInEnv: sonarTokenState === "set",
+      sonarTokenState,
+      sonarTokenDetail,
+      envInGitignore: await envInGitignore(root),
+    },
     docker: await dockerState(probe),
-    server: await serverState(fetchFn),
+    server: await serverState({ url: SERVER_URL, root, probe, fetchFn }),
   };
 }
 
@@ -437,21 +568,49 @@ export async function applyAll({ root, opts, env, processEnv = process.env, asse
     }
     for (const f of SKELETON[eco]) files.push(writeOne({ root, rel: f.rel, source: join(assetsDir, f.src) }));
   }
+  files.push(ensureScannerwork(root));
+
+  // .env y .env.example: la clave vacía o comentada, nunca un valor del token.
+  const envPath = join(root, ".env");
+  const envText = readIfExists(envPath);
+  let envResult;
+  if (envText === null) envResult = "creado";
+  else if (envTokenState(envText) === "absent") envResult = "actualizado";
+  else envResult = "igual";
+  if (envResult !== "igual") writeFileSync(envPath, upsertEnvToken(envText));
+  const sonarTokenState = envTokenState(readIfExists(envPath));
+
+  const examplePath = join(root, ".env.example");
+  const exampleText = readIfExists(examplePath);
+  const nextExample = ensureEnvExample(exampleText);
+  let exampleResult;
+  if (exampleText === null) exampleResult = "creado";
+  else if (nextExample === exampleText) exampleResult = "igual";
+  else exampleResult = "actualizado";
+  if (exampleResult !== "igual") writeFileSync(examplePath, nextExample);
 
   const warnings = files.filter((f) => f.result === "conservado").map((f) => `${f.path} está editado o sin la marca de la skill: se conserva.`);
   if (ecosystems.includes("otro")) warnings.push("Ecosistema no soportado: la configuración de tests y de cobertura queda manual.");
-  if (!env.sonarToken && !processEnv[SONAR_TOKEN_VAR]) {
-    warnings.push(`Falta ${SONAR_TOKEN_VAR} en el .env: hace falta para analyze. Genera el token en tu SonarQube local y añádelo al .env.`);
+  if (sonarTokenState !== "set" && !processEnv[SONAR_TOKEN_VAR]) {
+    warnings.push(`${SONAR_TOKEN_VAR} está vacío en el .env: pega el token generado en SonarQube (My Account → Security) como valor de ${SONAR_TOKEN_VAR}= para analyze.`);
   }
-  if (env.exists && (await envInGitignore(root)) === false) {
+  if ((await envInGitignore(root)) === false) {
     warnings.push(".env no está en .gitignore: añádelo antes de que nada suba al repositorio.");
   }
+  const primeros_pasos = [
+    `Arranca el servidor con \`${START_CMD}\`. En una instancia nueva, el primer login es con usuario \`admin\` y contraseña \`admin\`, y SonarQube pide cambiar la contraseña de forma forzada; la instancia local escucha en 127.0.0.1.`,
+    `Entra en My Account → Security y genera un token (cualquiera de los tres tipos vale para el scanner; el User token es el recomendado). Pégalo como valor de \`${SONAR_TOKEN_VAR}=\` en el \`.env\` del proyecto; no lo pases por el chat.`,
+    `Crea el proyecto en Projects → Create project con la clave exacta \`${projectKey}\`, la misma de \`sonar.projectKey\`: \`analyze\` no lo crea y sale con código 6 si no existe.`,
+  ];
   return {
     ecosystems,
     projectKey,
     files,
     omitidos,
+    env: { path: ".env", result: envResult, sonarTokenState },
+    envExample: { path: ".env.example", result: exampleResult },
     siguiente: `Arranca el servidor con \`${START_CMD}\`, genera el token en tu SonarQube local, añádelo al .env como ${SONAR_TOKEN_VAR} y lanza analyze.`,
+    primeros_pasos,
     warnings,
   };
 }
@@ -474,6 +633,30 @@ export function resetAll({ root }) {
     }
   }
   const warnings = files.filter((f) => f.result === "conservado").map((f) => `${f.path} está editado o sin la marca de la skill: se conserva.`);
+
+  // .scannerwork/: solo se quita si contiene el .gitignore íntegro de la skill (o está vacía).
+  const scannerwork = join(root, SCANNERWORK_DIR);
+  let entries = null;
+  try {
+    entries = readdirSync(scannerwork);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  if (entries === null) {
+    dirs.push({ path: `${SCANNERWORK_DIR}/`, result: "ausente" });
+  } else {
+    const ignorePath = join(scannerwork, ".gitignore");
+    const ignoreState = fileState(readIfExists(ignorePath));
+    const onlyIgnore = entries.length === 0 || (entries.length === 1 && entries[0] === ".gitignore");
+    if (onlyIgnore && (entries.length === 0 || ignoreState === "igual")) {
+      if (ignoreState === "igual") unlinkSync(ignorePath);
+      rmdirSync(scannerwork);
+      dirs.push({ path: `${SCANNERWORK_DIR}/`, result: "quitado" });
+    } else {
+      dirs.push({ path: `${SCANNERWORK_DIR}/`, result: "conservado" });
+      warnings.push(`${SCANNERWORK_DIR}/ tiene contenido del scanner o un .gitignore editado o sin marca: se conserva.`);
+    }
+  }
   return { files, dirs, warnings };
 }
 
@@ -484,7 +667,7 @@ function scanFailure(e) {
   const text = `${e?.stderr ?? ""}\n${e?.message ?? ""}`;
   if (/\b401\b|not authorized|unauthorized|authentication/i.test(text)) return "SonarQube rechazó el token o no autoriza a analizar este proyecto.";
   if (/\b404\b|not found|does not exist/i.test(text)) return "El projectKey no existe en el servidor: revisa sonar.projectKey.";
-  if (/ENOTFOUND|ECONNREFUSED|getaddrinfo|network|timed? ?out/i.test(text)) return "El scanner no llegó al servidor: revisa la red y que el servidor esté arriba.";
+  if (/ENOTFOUND|ECONNREFUSED|getaddrinfo|network|timed? ?out|ConnectException|Failed to connect|can not be reached|UnknownHostException/i.test(text)) return "El scanner no llegó al servidor: revisa la red y que el servidor esté arriba.";
   return "El scanner falló.";
 }
 
@@ -508,10 +691,18 @@ export function localExec(cmd, args, { env, cwd } = {}) {
 
 // Validación compartida por analyze y gate: token, properties, servidor, token válido, proyecto y Docker.
 // Lanza SetupSonarQubeError con el código de analyze; gate la convierte en Sonar no disponible.
-export async function validateSonar({ root, env = { exists: false, sonarToken: null }, processEnv = process.env, probe = defaultProbe, fetchFn = globalThis.fetch }) {
+export async function validateSonar({ root, env = { exists: false, sonarToken: null, sonarTokenState: "absent" }, processEnv = process.env, probe = defaultProbe, fetchFn = globalThis.fetch }) {
   // 1. Token: del entorno o del .env. Sin él no se llama a la API.
-  const token = processEnv[SONAR_TOKEN_VAR] || env.sonarToken;
-  if (!token) throw new SetupSonarQubeError(`Falta ${SONAR_TOKEN_VAR} en el entorno o en el .env. No se ha llamado a SonarQube.`, 2);
+  const processToken = processEnv[SONAR_TOKEN_VAR];
+  const hasProcessToken = typeof processToken === "string" ? processToken.length > 0 : Boolean(processToken);
+  const tokenState = env.sonarTokenState ?? (env.sonarToken ? "set" : "absent");
+  const token = hasProcessToken ? processToken : env.sonarToken;
+  if (!token) {
+    if (tokenState === "empty") {
+      throw new SetupSonarQubeError(`${SONAR_TOKEN_VAR} está vacío en el .env: pega el token generado en SonarQube como valor de ${SONAR_TOKEN_VAR}= y repite. No se ha llamado a SonarQube.`, 2);
+    }
+    throw new SetupSonarQubeError(`Falta ${SONAR_TOKEN_VAR} en el entorno o en el .env. No se ha llamado a SonarQube.`, 2);
+  }
 
   // 2. sonar-project.properties con sonar.projectKey.
   const properties = readIfExists(join(root, PROPERTIES_REL));
@@ -521,9 +712,17 @@ export async function validateSonar({ root, env = { exists: false, sonarToken: n
 
   if (typeof fetchFn !== "function") throw new SetupSonarQubeError("Este Node no trae fetch: usa Node 24 o superior.", 1);
 
-  // 3. Servidor local arriba.
-  const server = await serverState(fetchFn);
+  // 3. Servidor local arriba y gestionado por este proyecto (no uno ajeno en el 9000).
+  const server = await serverState({ url: SERVER_URL, root, probe, fetchFn });
   if (!server.up) throw new SetupSonarQubeError(`${server.motivo} No se ha subido nada.`, 6);
+  if (server.owner === "other-compose" || server.owner === "foreign") {
+    throw new SetupSonarQubeError(`${server.motivo} No se ha subido nada.`, 6);
+  }
+  if (server.owner === "unknown") {
+    const docker = await dockerState(probe);
+    const motivo = !docker.daemon.ok ? docker.daemon.motivo : !docker.compose.ok ? docker.compose.motivo : server.motivo;
+    throw new SetupSonarQubeError(`${motivo} No se ha subido nada.`, 6);
+  }
 
   // 4. Token válido.
   const auth = { Authorization: `Bearer ${token}` };

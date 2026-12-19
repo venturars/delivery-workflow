@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__ · repo map</title>
+<style>
+:root{
+  --bg:#f7f6f2;--panel:#fff;--ink:#1d1d1f;--muted:#6b6b70;--line:#e3e1da;--accent:#2f5bea;
+  --guess:#b26a00;--guess-bg:#fff4e0;--ok:#1f8a4c;--bad:#c0392b;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{--bg:#141416;--panel:#1d1d20;--ink:#ececef;--muted:#9a9aa2;--line:#2e2e33;--accent:#7b9cff;--guess:#ffb547;--guess-bg:#3a2a10}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans)}
+header{padding:28px 32px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{margin:0;font-size:26px;letter-spacing:-.01em}
+.sub{color:var(--muted);margin-top:4px}
+.meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.pill{font:12px var(--mono);padding:2px 8px;border:1px solid var(--line);border-radius:99px;color:var(--muted)}
+.pill.warn{color:var(--guess);border-color:var(--guess)}
+nav{position:sticky;top:0;z-index:5;display:flex;gap:2px;padding:0 24px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{border:0;background:none;color:var(--muted);padding:12px 12px;font:600 14px var(--sans);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+nav button.on{color:var(--ink);border-bottom-color:var(--accent)}
+main{max-width:1100px;margin:0 auto;padding:24px 24px 80px}
+section{display:none}section.on{display:block}
+h2{font-size:20px;margin:8px 0 12px}h3{font-size:16px;margin:18px 0 6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:10px 0}
+.muted{color:var(--muted)}
+code,.ref{font:13px var(--mono)}
+.ref{display:inline-block;max-width:100%;overflow-wrap:anywhere;text-align:left;padding:1px 6px;margin:2px 4px 2px 0;border-radius:5px;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);cursor:pointer;border:0}
+.ref:hover{text-decoration:underline}
+.src{display:inline-block;font:600 11px var(--sans);color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 6px;margin-left:6px;vertical-align:middle}
+.src.docs{color:var(--ok);border-color:var(--ok)}
+.sev{display:inline-block;font:700 11px var(--sans);text-transform:uppercase;letter-spacing:.04em;padding:1px 7px;border-radius:4px;margin-right:8px;color:#fff;background:var(--muted)}
+.sev.security,.sev.bug{background:var(--bad)}.sev.risk{background:var(--guess)}
+.guess{display:inline-block;font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.04em;color:var(--guess);background:var(--guess-bg);border-radius:4px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+.is-guess{border-left:3px solid var(--guess)}
+ul.clean{list-style:none;padding:0;margin:0}
+pre{background:color-mix(in srgb,var(--ink) 5%,transparent);padding:10px 12px;border-radius:8px;overflow-x:auto;font:13px var(--mono);margin:6px 0}
+/* flow stepper */
+.flowpick{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.flowpick button,.ctl button{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 12px;border-radius:8px;cursor:pointer;font:600 13px var(--sans)}
+.flowpick button.on{border-color:var(--accent);color:var(--accent)}
+.track{display:flex;align-items:flex-start;overflow-x:auto;padding:18px 4px 8px;position:relative}
+.stop{flex:1 0 90px;text-align:center;position:relative;cursor:pointer;padding:0 4px}
+.stop::before{content:"";position:absolute;top:9px;left:-50%;width:100%;height:4px;background:var(--line)}
+.stop:first-child::before{display:none}
+.stop.done::before,.stop.on::before{background:var(--muted)}
+/* ring = the stop's layer colour (--c); falls back to the accent when a stop has no layer */
+.dot{width:22px;height:22px;border-radius:50%;margin:0 auto;background:var(--panel);border:5px solid var(--c,var(--accent));opacity:.45;position:relative;z-index:1;transition:transform .15s}
+.stop.done .dot{opacity:1}
+.stop.on .dot{opacity:1;background:var(--c,var(--accent));transform:scale(1.3)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin:4px 0 0;font:600 12px var(--sans);color:var(--muted)}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:3px solid var(--c);background:var(--panel)}
+.stop .lbl{font:600 12px var(--sans);margin-top:6px;color:var(--muted)}
+.stop.on .lbl{color:var(--ink)}
+.ctl{display:flex;gap:8px;margin:8px 0}
+.stopcard{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:26px;background:var(--panel);border:1px solid var(--line);border-top:6px solid var(--c,var(--line));border-radius:12px;padding:20px 22px;margin:12px 0}
+.stopcard h3{margin:2px 0 8px;font-size:18px}
+.stopcard .k{margin:0 0 6px;font:700 11px var(--sans);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.stopcard div+.k,.stopcard ul+.k{margin-top:16px}
+.stopcard .tag{margin-left:8px;padding:1px 7px;border-radius:4px;color:#fff;font-size:10px}
+.stopcard .fn{padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:var(--bg)}
+.stopcard .fn b{font:600 13px var(--mono);word-break:break-word}
+.stopcard .fn .muted{font-size:13px;margin:2px 0 4px}
+.stopcard .where{margin-top:12px}
+.stopcard .example{margin-top:12px;padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--c,var(--accent)) 10%,transparent);border-left:3px solid var(--c,var(--accent))}
+.stopcard .example p{margin:0}
+ul.bul,.stopcard ul{margin:0;padding-left:18px}ul.bul li,.stopcard li{margin:.3em 0}
+@media (max-width:900px){.stopcard{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.stopcard>div:first-child{grid-column:1/-1}}
+@media (max-width:600px){.stopcard{grid-template-columns:minmax(0,1fr);padding:16px}}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;margin-top:8px}
+.kv b{color:var(--muted);font-weight:600}
+/* files */
+.search{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:14px var(--sans);margin-bottom:12px}
+.layers{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.layer{border-radius:10px;padding:10px;border:1px solid var(--line);background:var(--panel)}
+.layer h4{margin:0 0 2px;font-size:14px}
+.layer p{margin:0 0 8px;font-size:12px;color:var(--muted)}
+.dg{width:100%;height:auto;display:block;margin:4px 0}
+.dg .dgm-edge{cursor:help}
+.dg text{user-select:none}
+.chip{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:5px 8px;margin:4px 0;font:12px var(--mono);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip.on{outline:2px solid var(--accent)}
+.chip.hide{display:none}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:13px;color:var(--muted)}
+/* learn */
+details{margin:6px 0}summary{cursor:pointer;color:var(--accent);font-weight:600}
+.lvl{font:600 11px var(--sans);text-transform:uppercase;padding:1px 6px;border-radius:4px;margin-right:6px}
+.lvl.easy{background:#e3f5ea;color:var(--ok)}.lvl.medium{background:#e8eefe;color:var(--accent)}.lvl.hard{background:#fde8e6;color:var(--bad)}
+.opt{display:block;width:100%;text-align:left;margin:4px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer;font:14px var(--sans)}
+.opt.right{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.opt.wrong{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.explain{display:none;margin-top:8px}.answered .explain{display:block}
+.score{font:600 14px var(--sans)}
+ol.read li{margin:8px 0}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:6px 12px;border-radius:8px;font:13px var(--sans);opacity:0;transition:opacity .2s}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="sub" id="oneliner"></div>
+  <div class="meta" id="meta"></div>
+</header>
+<nav id="nav"></nav>
+<main id="main"></main>
+<div id="toast"></div>
+<script id="map-data" type="application/json">__MAP_DATA__</script>
+<script>
+const M = JSON.parse(document.getElementById('map-data').textContent);
+const PALETTE = ['#2f5bea','#1f8a4c','#b26a00','#8e44ad','#c0392b','#0e8a8a','#6b6b70','#d35400'];
+const $ = (t, a = {}, ...kids) => { const e = document.createElement(t);
+  for (const [k, v] of Object.entries(a)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e[k] = v; else if (v != null) e.setAttribute(k, v); }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e; };
+const toast = msg => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1200); };
+const ref = r => $('button', {class: 'ref', title: 'Click to copy', onclick: () => { navigator.clipboard?.writeText(r); toast('Copied ' + r); }}, r);
+const refs = rs => (rs || []).map(ref);
+const guess = o => o && o.guess ? $('span', {class: 'guess', title: 'Inferred, not read directly in the code'}, 'guess') : null;
+// prose: turn `code` into <code> and path.ext:line into ref chips
+const prose = s => { if (!s) return ''; const frag = document.createDocumentFragment();
+  const re = /(`[^`]+`)|((?:[\w.-]+\/)*[\w.-]+\.[A-Za-z]{1,6}:\d+(?:-\d+)?)/g; let i = 0, m;
+  while ((m = re.exec(s))) { frag.append(s.slice(i, m.index)); frag.append(m[1] ? $('code', {}, m[1].slice(1, -1)) : ref(m[2])); i = re.lastIndex; }
+  frag.append(s.slice(i)); return frag; };
+const P = (s, cls) => $('p', {class: cls || ''}, prose(s));
+// a list stays a list; a string with several sentences becomes bullets
+// one colour per layer, same index as the Files tab and the card tag
+const layerColor = id => { const n = (M.layers || []).findIndex(l => l.id === id); return n < 0 ? null : PALETTE[n % PALETTE.length]; };
+const bullets = x => { const items = Array.isArray(x) ? x : String(x || '').split(/(?<=[.!?])\s+(?=[A-Z`(\d])/).filter(Boolean);
+  const one = t => t && typeof t === 'object' ? [prose(t.text), guess(t)] : [prose(t)];
+  return items.length > 1 ? $('ul', {class: 'bul'}, ...items.map(t => $('li', {}, ...one(t)))) : $('p', {}, ...one(items[0] || '')); };
+// where a glossary fact comes from: the repo's code, or library docs (e.g. Context7) for a given version
+const srcBadge = g => g.source === 'docs' ? $('span', {class: 'src docs', title: 'Checked against the library documentation'}, 'docs' + (g.docs ? ': ' + g.docs : ''))
+  : g.source === 'code' ? $('span', {class: 'src', title: 'Described from what the code shows'}, 'from the code') : null;
+const card = (o, ...kids) => $('div', {class: 'card' + (o && o.guess ? ' is-guess' : '')}, ...kids);
+
+// header
+document.title = M.meta.title + ' · repo map';
+document.getElementById('title').textContent = M.meta.title;
+document.getElementById('oneliner').textContent = M.meta.one_liner;
+const meta = document.getElementById('meta');
+meta.append($('span', {class: 'pill', title: 'Commit this map was made from'}, 'commit ' + (M.meta.commit || '?').slice(0, 10)));
+if (M.meta.branch) meta.append($('span', {class: 'pill'}, M.meta.branch));
+if (M.meta.base) meta.append($('span', {class: 'pill', title: 'What the change was compared against: ' + M.meta.base}, 'vs ' + (/^[0-9a-f]{40}$/.test(M.meta.base) ? M.meta.base.slice(0, 7) : M.meta.base)));
+if (M.meta.dirty) meta.append($('span', {class: 'pill warn', title: 'There were uncommitted changes when mapped'}, 'uncommitted changes'));
+if (M.meta.previous_commit) meta.append($('span', {class: 'pill'}, 'updated from ' + M.meta.previous_commit.slice(0, 10)));
+if (M.meta.languages) meta.append($('span', {class: 'pill'}, M.meta.languages));
+if (M.meta.built_with) meta.append($('span', {class: 'pill', title: 'Tools used to build this map: how deep it could go'}, 'built with: ' + M.meta.built_with));
+if (M.meta.generated) meta.append($('span', {class: 'pill'}, 'mapped ' + M.meta.generated));
+
+const sections = [];
+const add = (id, label, build) => sections.push({id, label, build});
+const has = k => Array.isArray(M[k]) ? M[k].length : !!M[k];
+const CHANGE = M.kind === 'change';   // "explain my changes" page: a different set of sections, same look
+
+// ---------- overview
+if (!CHANGE) add('overview', 'Overview', s => {
+  const o = M.overview || {};
+  s.append($('h2', {}, 'What it does'), card(o, P(o.what_it_does), guess(o)));
+  if (o.how_to_run?.length) s.append($('h3', {}, 'How you run it'), $('pre', {}, o.how_to_run.map(x => typeof x === 'object' ? (x.cmd || '') + (x.guess ? '   # guess: not seen in docs or scripts' : '') + (x.note ? '   # ' + x.note : '') : x).join('\n')));
+  if (o.big_picture) s.append($('h3', {}, 'The big picture'), card(null, P(o.big_picture)));
+    if (M.layer_edges?.length) {
+      const KICON = { entry: '⚡ ', logic: '⚙️ ', data: '🗄️ ', infra: '🔌 ', test: '🧪 ' };
+      const lname = id => (M.layers.find(l => l.id === id) || {}).name || id;
+      const W = 760, bw = 260, bx = (W - bw) / 2, bh = 40, gap = 34;
+      const n = M.layers.length, H = n * bh + (n - 1) * gap;
+      const yOf = i => i * (bh + gap), idxOf = id => M.layers.findIndex(l => l.id === id);
+      const counts = {}; M.files.forEach(f => { if (f.layer) counts[f.layer] = (counts[f.layer] || 0) + 1; });
+      const NS = 'http://www.w3.org/2000/svg';
+      const sv = (tag, attrs, ...kids) => { const e = document.createElementNS(NS, tag);
+        for (const k in attrs || {}) { if (k.startsWith('on')) e[k] = attrs[k]; else e.setAttribute(k, attrs[k]); }  // handlers must be properties, or a real browser never fires them
+        kids.forEach(k => k != null && e.append(k)); return e; };
+      const svg = sv('svg', {class: 'dg', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Layer diagram'});
+      svg.append(sv('defs', null, sv('marker', {id: 'dga', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse'},
+        sv('path', {d: 'M0 0 L10 5 L0 10 z', fill: 'var(--muted)'}))));
+      M.layers.forEach((l, i) => {
+        const c = PALETTE[i % PALETTE.length];
+        svg.append(sv('g', {class: 'dgm-band', style: 'cursor:pointer',
+            onclick: () => { open('files'); const el = document.getElementById('flayer-' + l.id); if (el) el.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }},
+          sv('title', null, l.role || l.name),
+          sv('rect', {x: bx, y: yOf(i), width: bw, height: bh, rx: 9, fill: 'var(--panel)', stroke: c, 'stroke-width': 1.6}),
+          sv('text', {x: bx + 12, y: yOf(i) + bh / 2 + 4, fill: c, style: 'font:600 13px var(--sans)'}, (KICON[l.kind] || '') + l.name),
+          sv('text', {x: bx + bw - 10, y: yOf(i) + bh / 2 + 4, 'text-anchor': 'end', fill: 'var(--muted)', style: 'font:11px var(--sans)'}, (counts[l.id] || 0) + ' file' + ((counts[l.id] || 0) === 1 ? '' : 's'))));
+      });
+      const etitle = e => lname(e.from) + ' → ' + lname(e.to) + ': ' + e.count + ' file' + (e.count !== 1 ? 's' : '') + ' of ' + lname(e.from) + ' use' + (e.count !== 1 ? '' : 's') + ' ' + lname(e.to) + ((e.examples || []).length ? '\n' + e.examples.join('\n') : '');
+      const rights = [], lefts = [];
+      M.layer_edges.forEach(e => { const a = idxOf(e.from), b = idxOf(e.to); if (a < 0 || b < 0) return; (a < b ? rights : lefts).push({e, a, b}); });
+      // arrows fitted to the space each side has: never wider than the viewBox, whatever the edge count
+      const spread = (list, dir) => list.forEach(({e, a, b}, k) => {
+        const x = dir > 0 ? bx + bw : bx, y1 = yOf(a) + bh / 2, y2 = yOf(b) + bh / 2;
+        const off = 54 + k * (list.length > 1 ? Math.min(22, Math.max(6, (bx - 84) / (list.length - 1))) : 0);
+        const cx = x + dir * off;
+        svg.append(sv('g', {class: 'dgm-edge'}, sv('title', null, etitle(e)),
+          sv('path', {d: `M ${x} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x} ${y2}`, fill: 'none', stroke: 'var(--muted)', 'stroke-width': 1.4, 'marker-end': 'url(#dga)'}),
+          sv('text', {x: cx + dir * 6, y: (y1 + y2) / 2 + 4, 'text-anchor': dir > 0 ? 'start' : 'end', fill: 'var(--muted)', style: 'font:11px var(--sans)'}, String(e.count))));
+      });
+      spread(rights, 1);
+      spread(lefts, -1);
+      s.append($('h3', {}, 'How the layers connect'), card(null, svg,
+        $('p', {class: 'muted'}, 'Arrows are computed from resolved imports (the survey graph), not written by hand: the number is how many files of one layer use files of the other. Hover an arrow for the files behind it, click a band for its files. Languages read only by ctags may show fewer arrows than there are.')));
+      if (has('flows')) {
+        const rows = [];
+        M.flows.forEach((fl, fi) => {
+          const stops = (fl.stops || []).filter(st => st.layer).slice(0, 12);
+          if (stops.length < 2) return;
+          const seq = [];
+          stops.forEach((st, k) => {
+            const c = layerColor(st.layer) || 'var(--accent)';
+            if (k) seq.push($('span', {class: 'muted'}, ' → '));
+            seq.push($('span', {style: 'display:inline-block;min-width:20px;height:20px;border-radius:50%;background:' + c + ';color:#fff;text-align:center;line-height:20px;font:600 11px var(--sans);margin:0 3px'}, String(k + 1)), $('span', {class: 'muted'}, lname(st.layer)));
+          });
+          rows.push($('div', {style: 'margin-top:6px'}, $('button', {class: 'pill', onclick: () => open('flows')}, fl.title || 'Flow ' + (fi + 1)), ' ', ...seq));
+        });
+        if (rows.length) s.append($('h3', {}, 'How the flows cross the layers'), card(null, ...rows));
+      }
+    }
+  if (has('layers')) { s.append($('h3', {}, 'Layers')); const t = $('table', {}, $('tr', {}, $('th', {}, 'Layer'), $('th', {}, 'Role'), $('th', {}, 'May import')));
+    M.layers.forEach((l, i) => t.append($('tr', {}, $('td', {}, $('b', {style: 'color:' + PALETTE[i % PALETTE.length]}, l.name)), $('td', {}, prose(l.role), guess(l)), $('td', {}, $('code', {}, (l.may_import || []).join(', ') || '—')))));
+    s.append(t); }
+});
+
+
+// ---------- flows
+if (has('flows')) add('flows', 'Flows', s => {
+  let f = 0, i = 0, timer = null;
+  const pick = $('div', {class: 'flowpick'}), head = $('div'), legend = $('div', {class: 'legend'}), track = $('div', {class: 'track'}), ctl = $('div', {class: 'ctl'}), detail = $('div');
+  const stopTimer = () => { clearInterval(timer); timer = null; play.textContent = '▶ Ride the line'; };
+  const prev = $('button', {onclick: () => { stopTimer(); go(i - 1); }}, '← Back');
+  const next = $('button', {onclick: () => { stopTimer(); go(i + 1); }}, 'Next →');
+  const play = $('button', {onclick: () => { if (timer) return stopTimer(); if (i >= M.flows[f].stops.length - 1) go(0);
+    play.textContent = '❚❚ Pause'; timer = setInterval(() => { if (i >= M.flows[f].stops.length - 1) return stopTimer(); go(i + 1); }, 3500); }}, '▶ Ride the line');
+  ctl.append(prev, next, play);
+  const drawFlow = () => { const fl = M.flows[f];
+    pick.querySelectorAll('button').forEach((b, k) => b.classList.toggle('on', k === f));
+    head.replaceChildren($('h2', {}, prose(fl.title), guess(fl)), fl.trigger ? $('p', {class: 'muted'}, 'Starts with: ', $('code', {}, fl.trigger)) : '');
+    const used = (M.layers || []).filter(l => fl.stops.some(st => st.layer === l.id));
+    legend.replaceChildren(...used.map(l => $('span', {}, $('i', {style: '--c:' + layerColor(l.id)}), l.name)));
+    track.replaceChildren(...fl.stops.map((st, k) => $('div', {class: 'stop', style: layerColor(st.layer) ? '--c:' + layerColor(st.layer) : null, onclick: () => { stopTimer(); go(k); }}, $('div', {class: 'dot'}), $('div', {class: 'lbl'}, (k + 1) + '. ' + st.title.replace(/`/g, '')))));
+    go(0); };
+  const go = k => { const fl = M.flows[f]; i = Math.max(0, Math.min(fl.stops.length - 1, k)); const st = fl.stops[i];
+    track.querySelectorAll('.stop').forEach((e, n) => { e.classList.toggle('on', n === i); e.classList.toggle('done', n < i); });
+    const fns = st.functions || [];
+    const inTxt = st.in || fns.find(x => x.in)?.in, outTxt = st.out || [...fns].reverse().find(x => x.out)?.out;
+    const lay = (M.layers || []).findIndex(l => l.id === st.layer);
+    const col1 = $('div', {}, $('p', {class: 'k'}, `Stop ${i + 1} of ${fl.stops.length}`,
+        lay >= 0 ? $('span', {class: 'tag', style: 'background:' + PALETTE[lay % PALETTE.length]}, M.layers[lay].name) : ''),
+      $('h3', {}, prose(st.title), guess(st)), bullets(st.what),
+      st.example ? $('div', {class: 'example'}, $('p', {class: 'k'}, 'Worked example'), bullets(st.example)) : '',
+      st.refs?.length ? $('div', {class: 'where'}, $('p', {class: 'k'}, 'Code'), refs(st.refs)) : '');
+    const col2 = $('div', {}, $('p', {class: 'k'}, 'Functions to read'),
+      fns.length ? fns.map(fn => $('div', {class: 'fn'}, $('div', {}, $('b', {}, fn.name), guess(fn)),
+        fn.in || fn.out ? $('div', {class: 'muted'}, (fn.in ? fn.in + ' ' : ''), '→ ', fn.out || '—') : '',
+        fn.ref ? ref(fn.ref) : '')) : $('p', {class: 'muted'}, 'No single function; see Code.'));
+    const col3 = $('div', {}, inTxt || outTxt ? [$('p', {class: 'k'}, 'In and out'),
+        $('ul', {}, $('li', {}, $('b', {}, 'In: '), prose(inTxt || '—')), $('li', {}, $('b', {}, 'Out: '), prose(outTxt || '—')))] : '',
+      st.on_fail ? [$('p', {class: 'k'}, 'If something goes wrong'), bullets(st.on_fail)] : '');
+    detail.replaceChildren($('div', {class: 'stopcard' + (st.guess ? ' is-guess' : ''), style: lay >= 0 ? '--c:' + PALETTE[lay % PALETTE.length] : null}, col1, col2, col3),
+      i === fl.stops.length - 1 && fl.example ? card(null, $('h3', {style: 'margin-top:0'}, 'Worked example'), bullets(fl.example)) : '');
+    prev.disabled = i === 0; next.disabled = i === fl.stops.length - 1; };
+  M.flows.forEach((fl, k) => pick.append($('button', {onclick: () => { stopTimer(); f = k; drawFlow(); }}, fl.title.replace(/`/g, ''))));
+  s.append(M.flows.length > 1 ? pick : '', head, legend, track, ctl, detail); drawFlow();
+  if (has('other_flows')) { const t = $('table', {}, $('tr', {}, $('th', {}, 'Flow'), $('th', {}, 'Starts at'), $('th', {}, 'Why it matters')));
+    M.other_flows.forEach(o => t.append($('tr', {}, $('td', {}, prose(o.title), guess(o)), $('td', {}, ref(o.ref)), $('td', {}, prose(o.why || '')))));
+    s.append($('h3', {}, 'Other flows (not traced here)'), $('p', {class: 'muted'}, 'Good next ones to trace yourself: open the start file and follow the calls, like the flows above.'), t); }
+});
+
+// ---------- files
+if (has('files')) add('files', 'Files', s => {
+  const layerIds = (M.layers || []).map(l => l.id);
+  const groups = new Map((M.layers || []).map(l => [l.id, {layer: l, files: []}]));
+  for (const fi of M.files) { const k = groups.has(fi.layer) ? fi.layer : '_other';
+    if (!groups.has(k)) groups.set(k, {layer: {id: '_other', name: 'Other', role: ''}, files: []}); groups.get(k).files.push(fi); }
+  const box = $('div', {class: 'layers'}), detail = $('div'), chips = [];
+  const show = (fi, chip) => { chips.forEach(c => c.classList.toggle('on', c === chip));
+    const kids = [$('h3', {style: 'margin-top:0'}, $('code', {}, fi.path), guess(fi)), P(fi.job)];
+    if (fi.functions?.length) kids.push($('h3', {}, 'Key functions'), ...fi.functions.map(fn => card(fn,
+      $('div', {}, $('code', {}, fn.name), ' ', fn.ref ? ref(fn.ref) : '', guess(fn)),
+      fn.signature ? $('pre', {}, fn.signature) : '', fn.does ? P(fn.does) : '',
+      fn.in || fn.out ? $('div', {class: 'muted'}, 'in: ', fn.in || '—', ' → out: ', fn.out || '—') : '')));
+    const rel = (lbl, xs) => xs?.length ? $('div', {class: 'kv'}, $('b', {}, lbl), $('div', {}, ...xs.map(p => { const t = M.files.find(x => x.path === p);
+      return t ? $('button', {class: 'ref', onclick: () => { const c = chips.find(c => c.dataset.path === p); show(t, c); }}, p) : $('code', {}, p + ' '); }))) : '';
+    kids.push(rel('Uses', fi.uses), rel('Used by', fi.used_by));
+    detail.replaceChildren(card(fi, ...kids)); detail.scrollIntoView({behavior: 'smooth', block: 'nearest'}); };
+  [...groups.values()].forEach(({layer, files}) => { if (!files.length) return; const idx = layerIds.indexOf(layer.id);
+    const col = PALETTE[(idx < 0 ? 6 : idx) % PALETTE.length];
+    box.append($('div', {class: 'layer', id: 'flayer-' + layer.id, style: `border-top:4px solid ${col}`}, $('h4', {style: 'color:' + col}, layer.name), $('p', {}, layer.role || ''),
+      ...files.map(fi => { const c = $('button', {class: 'chip', title: fi.path, 'data-path': fi.path, 'data-text': (fi.path + ' ' + fi.job + ' ' + (fi.functions || []).map(x => x.name).join(' ')).toLowerCase(), onclick: () => show(fi, c)}, fi.path.split('/').pop()); chips.push(c); return c; }))); });
+  const search = $('input', {class: 'search', placeholder: 'Search files, jobs, functions…', oninput: e => { const q = e.target.value.toLowerCase(); chips.forEach(c => c.classList.toggle('hide', q && !c.dataset.text.includes(q))); }});
+  s.append($('h2', {}, 'Files by layer'), search, box, detail);
+});
+
+// ---------- contracts
+if (has('contracts')) add('contracts', 'Contracts', s => {
+  s.append($('h2', {}, 'Contracts and who implements them'), $('p', {class: 'muted'}, 'An interface says what is needed; an implementation says how. Code that depends on the interface can be given any implementation (a fake in tests, the real thing in production).'));
+  const t = $('table', {}, $('tr', {}, $('th', {}, 'Contract'), $('th', {}, 'Purpose'), $('th', {}, 'Implemented by')));
+  M.contracts.forEach(c => t.append($('tr', {}, $('td', {}, $('code', {}, c.name), $('br'), c.ref ? ref(c.ref) : '', guess(c)), $('td', {}, prose(c.purpose)),
+    $('td', {}, ...(c.implementations || []).map(im => $('div', {}, $('code', {}, im.name), ' ', im.ref ? ref(im.ref) : '', guess(im)))))));
+  s.append(t);
+});
+
+// ---------- glossary
+if (has('glossary')) add('glossary', 'Glossary', s => {
+  const kinds = [...new Set(M.glossary.map(g => g.kind || 'other'))];
+  s.append($('h2', {}, 'Technologies and ideas, and why they are here'));
+  kinds.forEach(k => { s.append($('h3', {}, k[0].toUpperCase() + k.slice(1)));
+    M.glossary.filter(g => (g.kind || 'other') === k).forEach(g => s.append(card(g, $('b', {}, g.term), guess(g), srcBadge(g), P(g.what),
+      g.why_here ? $('p', {}, $('b', {}, 'Why here: '), prose(g.why_here)) : '', $('div', {}, refs(g.refs))))); });
+});
+
+// ---------- findings
+if (has('findings')) add('findings', 'Findings', s => {
+  s.append($('h2', {}, 'Things noticed while reading'), $('p', {class: 'muted'}, 'Bugs, risks and smells found while mapping. Nothing was changed in the code: these are for you to check and decide.'));
+  const order = {security: 0, bug: 1, risk: 2, smell: 3};
+  [...M.findings].sort((a, b) => (order[a.severity] ?? 4) - (order[b.severity] ?? 4)).forEach(x => s.append(card(x,
+    $('div', {}, $('span', {class: 'sev ' + (x.severity || 'smell')}, x.severity || 'note'), $('b', {}, x.title), guess(x)),
+    P(x.what), x.why ? $('p', {}, $('b', {}, 'Why it matters: '), prose(x.why)) : '', $('div', {}, refs(x.refs)))));
+});
+
+// ---------- learn
+if (has('reading_order') || has('exercises') || has('quiz')) add('learn', 'Learn', s => {
+  if (has('reading_order')) { s.append($('h2', {}, 'Reading order')); const ol = $('ol', {class: 'read'});
+    M.reading_order.forEach(r => ol.append($('li', {}, ref(r.ref), ' ', prose(r.why)))); s.append(ol); }
+  if (has('exercises')) { s.append($('h2', {}, 'Exercises'));
+    M.exercises.forEach((x, k) => s.append(card(x, $('div', {}, $('span', {class: 'lvl ' + (x.level || 'medium')}, x.level || 'medium'), $('b', {}, (k + 1) + '. ' + x.title), guess(x)), P(x.task),
+      x.hint ? $('details', {}, $('summary', {}, 'Hint'), P(x.hint)) : '', x.answer ? $('details', {}, $('summary', {}, 'Answer'), P(x.answer)) : '', $('div', {}, refs(x.refs))))); }
+  if (has('quiz')) { let right = 0, done = 0; const sc = $('div', {class: 'score'});
+    const upd = () => sc.textContent = `Score: ${right} / ${done} answered (of ${M.quiz.length})`;
+    s.append($('h2', {}, 'Quiz'), sc); upd();
+    M.quiz.forEach((q, k) => { const c = card(q, $('b', {}, (k + 1) + '. '), prose(q.q), guess(q));
+      const opts = q.options.map((o, n) => $('button', {class: 'opt', onclick: () => { if (c.classList.contains('answered')) return; c.classList.add('answered'); done++;
+        if (n === q.answer) right++; else opts[n].classList.add('wrong'); opts[q.answer].classList.add('right'); upd(); }}, prose(o)));
+      c.append(...opts, $('div', {class: 'explain'}, P(q.explain), $('div', {}, refs(q.refs)))); s.append(c); }); }
+});
+
+// ---------- changes
+if (has('changes')) add('changes', 'What changed', s => {
+  s.append($('h2', {}, 'What changed since the last map'), M.meta.previous_commit ? $('p', {class: 'muted'}, `${M.meta.previous_commit.slice(0, 10)} → ${(M.meta.commit || '').slice(0, 10)}`) : '');
+  M.changes.forEach(c => s.append(card(c, $('h3', {style: 'margin-top:0'}, c.title, guess(c)), $('div', {}, ...(c.commits || []).map(x => $('span', {class: 'pill'}, x))),
+    P(c.what), c.why ? $('p', {}, $('b', {}, 'Why: '), prose(c.why)) : '', $('div', {}, refs(c.refs)))));
+});
+
+// ---------- change page (kind: "change")
+if (CHANGE) {
+  const R = M.range || {}, S = M.summary || {};
+  add('summary', 'Summary', s => {
+    s.append($('h2', {}, 'What this change does'), card(S, P(S.what), guess(S)));
+    if (S.why) s.append(card(null, $('b', {}, 'Why: '), prose(S.why)));
+    const PRI = R.pr;
+    s.append($('h3', {}, 'What was compared'), card(null, P(R.line),
+      PRI ? $('p', {}, 'Pull request ', /^https:\/\//.test(PRI.url || '') ? $('a', {href: PRI.url, target: '_blank', rel: 'noopener'}, '#' + PRI.number) : '#' + PRI.number, ': ', PRI.title || '', ' (', String(PRI.state || '').toLowerCase() + (PRI.draft ? ', draft' : ''), ')') : '',
+      PRI && R.note && (R.how === 'pr' || R.how === 'since-pr') ? $('p', {class: 'muted'}, R.note) : '',
+      PRI && R.how === 'since-pr' ? $('p', {class: 'muted'}, 'The checks GitHub shows for that PR belong to the PR itself, not to this later work, so they are not listed here. The tests were not run for this page.') : '',
+      PRI && R.how !== 'since-pr' ? $('p', {class: 'muted'}, (PRI.checks || []).length ? 'Checks GitHub reports: ' + PRI.checks.map(c => c.name + ' ' + c.result).join(', ') + '. The tests were not run for this page.' : 'GitHub reports no checks for this PR, and the tests were not run for this page.') : '',
+      R.how === 'closest' ? $('p', {class: 'muted'}, 'The base was chosen automatically: the closest of main, master, staging and develop. If it is wrong, ask again with "since <branch or commit>".') : '',
+      R.how === 'only-uncommitted' ? $('p', {class: 'muted'}, 'Only edits that are not committed yet are compared. To include earlier commits, ask with "since <branch or commit>".') : '',
+      (R.commits || []).length ? $('ul', {class: 'bul'}, ...R.commits.map(c => $('li', {}, $('code', {}, c.sha), ' ', prose(c.subject)))) : ''));
+  });
+  add('items', 'What changed', s => {
+    const groups = [['committed', R.how === 'only-uncommitted' ? '' : 'In the branch so far (committed)'], ['both', 'Committed, then edited again (not committed yet)'],
+      ['uncommitted', R.how === 'only-uncommitted' ? 'Your uncommitted changes' : 'Not committed yet']];
+    groups.forEach(([key, label]) => { const items = (M.items || []).filter(x => (x.block || 'committed') === key); if (!items.length) return;
+      s.append($('h2', {}, label || 'Changes'));
+      items.forEach(x => s.append(card(x,
+        $('div', {}, $('h3', {style: 'margin:0 0 4px'}, prose(x.title), guess(x)), x.status ? $('span', {class: 'pill'}, x.status) : '', ...(x.files || []).map(f => $('span', {class: 'pill', style: 'margin-left:6px'}, f))),
+        bullets(x.what), x.why ? $('p', {}, $('b', {}, 'Why: '), prose(x.why)) : '',
+        (x.functions || []).length ? $('div', {}, ...x.functions.map(fn => $('div', {class: 'fn', style: 'padding:6px 10px;border:1px solid var(--line);border-radius:8px;margin:6px 0'},
+          $('b', {style: 'font:600 13px var(--mono)'}, fn.name), guess(fn), fn.in || fn.out ? $('div', {class: 'muted'}, (fn.in ? fn.in + ' ' : ''), '→ ', fn.out || '—') : '', fn.ref ? ref(fn.ref) : ''))) : '',
+        x.removed ? $('p', {class: 'muted'}, 'Removed code: there is no line to point at.') : '', $('div', {}, refs(x.refs))))); });
+  });
+  if (has('connections') || has('could_break')) add('connections', 'How it connects', s => {
+    if (has('connections')) { s.append($('h2', {}, 'How it connects to the rest'));
+      M.connections.forEach(c => s.append(card(c, $('h3', {style: 'margin-top:0'}, prose(c.title), guess(c)), bullets(c.what), $('div', {}, refs(c.refs))))); }
+    if (has('could_break')) { s.append($('h2', {}, 'What could break'));
+      M.could_break.forEach(c => s.append(card(c, bullets(c.text || c), $('div', {}, refs(c.refs))))); }
+  });
+  if (has('double_check')) add('check', 'Double-check', s => {
+    s.append($('h2', {}, 'Worth double-checking'), $('p', {class: 'muted'}, 'Leads found by reading the change. They are questions to confirm in the code, not verdicts. Nothing was changed in your repo.'));
+    M.double_check.forEach(x => s.append(card(x, $('div', {}, x.kind || x.severity ? $('span', {class: 'sev ' + (x.severity || 'risk')}, [x.severity, x.kind && x.kind !== 'other' ? x.kind : ''].filter(Boolean).join(' · ') || x.kind) : '', $('b', {}, prose(x.title)), guess(x)), bullets(x.what), $('div', {}, refs(x.refs)))));
+  });
+  if (has('tests')) add('tests', 'Tests', s => { s.append($('h2', {}, 'Tests and this change'), card(null, bullets(M.tests))); });
+  if (has('ask_yourself')) add('ask', 'Ask yourself', s => {
+    s.append($('h2', {}, 'Questions to ask yourself'), $('p', {class: 'muted'}, 'If you can answer these without opening the diff, you understand the change.'));
+    M.ask_yourself.forEach((x, k) => s.append(card(null, $('b', {}, (k + 1) + '. '), prose(x.q || x), x.hint ? $('details', {}, $('summary', {}, 'Hint'), P(x.hint)) : '', $('div', {}, refs(x.refs)))));
+  });
+}
+
+// ---------- unknowns
+if (has('unknowns')) add('unknowns', 'Gaps', s => {
+  s.append($('h2', {}, 'What this map did not cover'), $('p', {class: 'muted'}, 'Honest list of what was not read or not confirmed. Treat these as open questions.'),
+    $('ul', {}, ...M.unknowns.map(u => $('li', {}, prose(u)))));
+});
+
+const nav = document.getElementById('nav'), main = document.getElementById('main');
+const open = id => { sections.forEach(x => { x.el.classList.toggle('on', x.id === id); x.btn.classList.toggle('on', x.id === id); }); history.replaceState(null, '', '#' + id); };
+sections.forEach(x => { x.el = $('section', {id: x.id}); x.build(x.el); main.append(x.el); x.btn = $('button', {onclick: () => open(x.id)}, x.label); nav.append(x.btn); });
+open(sections.some(x => x.id === location.hash.slice(1)) ? location.hash.slice(1) : sections[0].id);
+</script>
+</body>
+</html>

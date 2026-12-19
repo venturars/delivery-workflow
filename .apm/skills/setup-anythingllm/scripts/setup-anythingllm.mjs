@@ -22,7 +22,8 @@ export class SetupAnythingLlmError extends Error {
 export const CONTAINER_NAME = "anythingllm";
 export const VOLUME_NAME = "anythingllm";
 export const IMAGE = "mintplexlabs/anythingllm:1.21.0";
-export const DEFAULT_PORT = 3001;
+// 2556 = A-L-L-M en el teclado telefónico. El 3001 es el puerto por defecto de la app Desktop de AnythingLLM.
+export const DEFAULT_PORT = 2556;
 export const DEFAULT_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
 export const API_KEY_VAR = "ANYTHINGLLM_API_KEY";
 export const URL_VAR = "ANYTHINGLLM_URL";
@@ -46,7 +47,7 @@ export const ENTRYPOINT_WRAPPER =
 export const USAGE = [
   "Uso: setup-anythingllm.mjs <detect|apply|sync|reset> [opciones]",
   `  detect   Estado de Docker, contenedor ${CONTAINER_NAME}, puerto, .env, GET /v1/auth, workspace y última sincronización (JSON). No escribe.`,
-  "  apply    Arranca o crea el contenedor fijado, crea o reutiliza el workspace, instala los hooks e hace la carga inicial; si elige otro puerto, escribe solo ANYTHINGLLM_URL.",
+  "  apply    Arranca o crea el contenedor fijado, crea o reutiliza el workspace, instala los hooks e hace la carga inicial; escribe o actualiza solo la línea ANYTHINGLLM_URL.",
   "  sync     Sube solo documentos nuevos o modificados y quita los antiguos o borrados del workspace. Sale con 0 también si AnythingLLM no responde.",
   "  reset    Elimina el workspace del proyecto y su estado de sincronización, sin tocar contenedor, volumen ni workspaces ajenos.",
   "Opciones: --root RUTA  --trigger MOTIVO (sync)",
@@ -151,6 +152,38 @@ export function writeEnvUrl(root, url) {
   const { text, result } = setEnvUrl(existing, url);
   if (result !== "unchanged") writeAtomic(path, text);
   return { path: ".env", result };
+}
+
+const ENV_EXAMPLE_HEADER = "# Opcional. AnythingLLM local compartido (`setup-anythingllm`).";
+const ENV_EXAMPLE_NOTE = "# La clave se genera en AnythingLLM y se escribe a mano en `.env`.";
+const ENV_EXAMPLE_VARS = [URL_VAR, API_KEY_VAR];
+
+function envExampleHasVar(text, name) {
+  return new RegExp(`^[ \\t]*(?:#[ \\t]*)?(?:export[ \\t]+)?${name}[ \\t]*=`, "m").test(text);
+}
+
+// Documenta las variables comentadas y vacías en .env.example, conserva el contenido previo y no las duplica.
+export function setEnvExample(text) {
+  const existing = text === null ? null : String(text);
+  const base = existing === null ? "# Copia este fichero como `.env`.\n" : existing;
+  const missing = ENV_EXAMPLE_VARS.filter((name) => !envExampleHasVar(base, name));
+  if (missing.length === 0) return { text: base, result: existing === null ? "created" : "unchanged" };
+  const eol = existing !== null && existing.includes("\r\n") ? "\r\n" : "\n";
+  const lines = [];
+  if (!base.includes(ENV_EXAMPLE_HEADER)) lines.push(ENV_EXAMPLE_HEADER);
+  if (!base.includes(ENV_EXAMPLE_NOTE)) lines.push(ENV_EXAMPLE_NOTE);
+  for (const name of missing) lines.push(`# ${name}=`);
+  const trimmed = base.replace(/(?:\r?\n)*$/, "");
+  const separator = trimmed === "" ? "" : `${eol}${eol}`;
+  return { text: `${trimmed}${separator}${lines.join(eol)}${eol}`, result: existing === null ? "created" : "updated" };
+}
+
+export function writeEnvExample(root) {
+  const path = join(root, ".env.example");
+  const existing = readText(path);
+  const { text, result } = setEnvExample(existing);
+  if (result !== "unchanged") writeAtomic(path, text);
+  return { path: ".env.example", result };
 }
 
 // --- URL, workspace y git ---
@@ -488,7 +521,7 @@ export async function ensureWorkspace({ baseUrl, slug, apiKey, fetchFn }) {
   const created = await requestJson(fetchFn, `${baseUrl}/api/v1/workspace/new`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ name: slug }),
+    body: JSON.stringify({ name: slug, chatMode: "chat", topN: 10 }),
   });
   if (created.status === null) throw new SetupAnythingLlmError(`No se pudo contactar con ${baseUrl} para crear el workspace «${slug}».`, 5);
   if (![200, 201].includes(created.status) || !created.body?.workspace) {
@@ -751,7 +784,7 @@ function appendSyncLog(dir, line, secret) {
   appendFileSync(join(dir, LOG_FILE), `${redact(line, secret)}\n`);
 }
 
-async function syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, context, retryFailed = false }) {
+async function syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, context, retryFailed = false, forceRebuild = false }) {
   if (!env.exists || !env.apiKey) {
     const error = new SetupAnythingLlmError(`Falta ${API_KEY_VAR} en el .env: no se ha sincronizado nada.`, 2);
     error.skip = true;
@@ -765,10 +798,13 @@ async function syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, 
   context.workspace = slug;
 
   const snapshot = await fetchWorkspaceSnapshot({ baseUrl, slug, apiKey: env.apiKey, fetchFn });
-  let rebuild = false;
+  // Un workspace recién creado por apply está vacío aunque exista estado local: recarga completa.
+  let rebuild = forceRebuild;
   if (!snapshot.exists) {
     await ensureWorkspace({ baseUrl, slug, apiKey: env.apiKey, fetchFn });
     rebuild = true;
+  }
+  if (rebuild) {
     context.documents = {};
     context.commit = existingState?.commit ?? null;
   }
@@ -784,6 +820,7 @@ async function syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, 
   const added = [];
   const updated = [];
   const deleted = [];
+  const rejected = new Set();
   for (const rel of currentRels) {
     const previous = previousDocuments[rel];
     if (isFailedEntry(previous)) {
@@ -849,6 +886,7 @@ async function syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, 
       nextDocuments[rel] = { hash: currentHashes.get(rel), location };
     } catch (e) {
       if (!e?.fileRejected) throw e;
+      rejected.add(rel);
       nextDocuments[rel] = { hash: currentHashes.get(rel), failed: e.reason ?? "rechazado" };
     }
   }
@@ -857,11 +895,15 @@ async function syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, 
     .filter((rel) => isFailedEntry(nextDocuments[rel]))
     .sort();
   const failed = { count: failedPaths.length, paths: failedPaths };
+  const failedSet = new Set(failedPaths);
+  // Un fichero rechazado, aunque fuera un reintento, permanece en failed y no cuenta como añadido ni actualizado.
+  const doneAdded = added.filter((rel) => !failedSet.has(rel) && !rejected.has(rel));
+  const doneUpdated = updated.filter((rel) => !failedSet.has(rel) && !rejected.has(rel));
 
   const when = new Date().toISOString();
   const commit = await gitText(root, ["rev-parse", "HEAD"], exec);
-  const files = { added: added.length, updated: updated.length, deleted: deleted.length };
-  const paths = { added, updated, deleted };
+  const files = { added: doneAdded.length, updated: doneUpdated.length, deleted: deleted.length };
+  const paths = { added: doneAdded, updated: doneUpdated, deleted };
   const state = {
     workspace: slug,
     commit,
@@ -875,8 +917,8 @@ async function syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, 
     documents: nextDocuments,
   };
   writeStateFile(dir, state);
-  const baseDetail = added.length || updated.length || deleted.length
-    ? `sincronizado: añadidos ${added.length}${added.length ? ` (${added.join(", ")})` : ""}, actualizados ${updated.length}${updated.length ? ` (${updated.join(", ")})` : ""}, borrados ${deleted.length}${deleted.length ? ` (${deleted.join(", ")})` : ""}`
+  const baseDetail = doneAdded.length || doneUpdated.length || deleted.length
+    ? `sincronizado: añadidos ${doneAdded.length}${doneAdded.length ? ` (${doneAdded.join(", ")})` : ""}, actualizados ${doneUpdated.length}${doneUpdated.length ? ` (${doneUpdated.join(", ")})` : ""}, borrados ${deleted.length}${deleted.length ? ` (${deleted.join(", ")})` : ""}`
     : "sincronizado: sin cambios";
   const failedDetail = failedPaths.length ? `, failed ${failedPaths.length} (${failedPaths.join(", ")})` : "";
   appendSyncLog(dir, `${when} ${trigger} ${baseDetail}${failedDetail}`, env.apiKey);
@@ -901,6 +943,7 @@ export async function syncAll({
   fetchFn = globalThis.fetch,
   exec = execFile,
   retryFailed = false,
+  forceRebuild = false,
 } = {}) {
   const dir = await gitDir(root, exec);
   mkdirSync(dir, { recursive: true });
@@ -933,7 +976,7 @@ export async function syncAll({
   };
   try {
     if (!env) env = loadEnv(root);
-    return await syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, context, retryFailed });
+    return await syncRun({ root, env, trigger, fetchFn, exec, dir, existingState, context, retryFailed, forceRebuild });
   } catch (e) {
     const when = new Date().toISOString();
     const outcome = e?.skip ? "skipped" : "failed";
@@ -1109,22 +1152,26 @@ export async function applyAll({
   const container = await ensureContainer({ port: picked.port, probe, recreate: picked.recreate, platform });
   const actualPort = container.port ?? picked.port;
   const url = urlForPort(actualPort);
-  const urlChanged = configured ? actualPort !== configuredPort : actualPort !== DEFAULT_PORT;
-  const envUrl = urlChanged ? writeEnvUrl(root, url) : { path: ".env", result: "unchanged" };
+  // La URL se escribe siempre: el .env dice dónde está el AnythingLLM del proyecto.
+  const envUrl = writeEnvUrl(root, url);
+  const urlChanged = envUrl.result !== "unchanged";
+  const envExample = writeEnvExample(root);
+  // El aviso de clave ausente usa el .env efectivo tras escribir la URL, que puede acabar de crearse.
+  const effectiveEnv = envUrl.result === "unchanged" ? env : loadEnv(root);
 
   const warnings = [];
   if ((await envInGitignore(root, exec)) === false) {
     warnings.push(".env no está en .gitignore: añádelo antes de que nada suba al repositorio.");
   }
-  if (!env.exists || !env.apiKey) {
-    const missing = !env.exists
+  if (!effectiveEnv.exists || !effectiveEnv.apiKey) {
+    const missing = !effectiveEnv.exists
       ? `Falta .env en la raíz del proyecto: crea .env con ${API_KEY_VAR}=… a mano.`
       : `Falta ${API_KEY_VAR} en el .env: genera una clave en AnythingLLM, escríbela en .env y repite apply.`;
     throw new SetupAnythingLlmError([missing, ...warnings, "El contenedor ya está preparado; no se ha creado el workspace."].join(" "), 2);
   }
   if (typeof fetchFn !== "function") throw new SetupAnythingLlmError("Este Node no trae fetch: usa Node 24 o superior.", 1);
 
-  const auth = await waitForAnything({ baseUrl: url, apiKey: env.apiKey, fetchFn, timeoutMs, ...(sleep ? { sleep } : {}) });
+  const auth = await waitForAnything({ baseUrl: url, apiKey: effectiveEnv.apiKey, fetchFn, timeoutMs, ...(sleep ? { sleep } : {}) });
   if (!auth.ok) {
     if (auth.status === 401 || auth.status === 403) {
       throw new SetupAnythingLlmError(
@@ -1134,12 +1181,12 @@ export async function applyAll({
     }
     throw new SetupAnythingLlmError(`AnythingLLM no respondió en ${url} a tiempo (GET /v1/auth).`, 5);
   }
-  const workspace = await ensureWorkspace({ baseUrl: url, slug, apiKey: env.apiKey, fetchFn });
+  const workspace = await ensureWorkspace({ baseUrl: url, slug, apiKey: effectiveEnv.apiKey, fetchFn });
   const hooks = await installGitHooks({ root, probe });
   if (!hooks.ok) warnings.push(`No se instalaron los hooks de git: ${hooks.detail}`);
   const collector = await waitForAcceptedFileTypes({
     baseUrl: url,
-    apiKey: env.apiKey,
+    apiKey: effectiveEnv.apiKey,
     fetchFn,
     timeoutMs,
     ...(sleep ? { sleep } : {}),
@@ -1151,13 +1198,15 @@ export async function applyAll({
     warnings.push(`${reason} No se ha iniciado la carga inicial; repite apply cuando el collector esté disponible.`);
     sync = { outcome: "skipped", reason, workspace: slug };
   } else {
-    const syncEnv = urlChanged ? { ...env, url } : env;
-    sync = await syncAll({ root, env: syncEnv, trigger: "apply", probe, fetchFn, exec, retryFailed: true });
+    // effectiveEnv se lee tras escribir la URL: su .url ya es la URL real del contenedor.
+    const syncEnv = effectiveEnv;
+    sync = await syncAll({ root, env: syncEnv, trigger: "apply", probe, fetchFn, exec, retryFailed: true, forceRebuild: workspace.result === "created" });
     if (sync.outcome !== "synced") warnings.push(`La carga inicial no se completó: ${sync.reason ?? sync.outcome}.`);
   }
   return {
     container,
     url: { port: actualPort, url, changed: urlChanged, envFile: envUrl },
+    envExample,
     workspace,
     auth: { ok: true },
     hooks,
