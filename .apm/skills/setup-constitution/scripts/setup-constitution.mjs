@@ -111,7 +111,7 @@ export function parsePackageScripts(text) {
 }
 
 // Lectura sencilla de [project.scripts]. No es un parser TOML completo.
-export function parsePyprojectScripts(text) {
+export const parsePyprojectScripts = (text) => {
   const names = [];
   let table = "";
   for (const raw of String(text).replace(/\r/g, "").split("\n")) {
@@ -126,7 +126,7 @@ export function parsePyprojectScripts(text) {
     if (m) names.push(m[1]);
   }
   return names;
-}
+};
 
 export function parseMakeTargets(text) {
   const names = new Set();
@@ -138,32 +138,49 @@ export function parseMakeTargets(text) {
   return [...names];
 }
 
-export const MANIFESTS = [
-  {
-    file: "package.json",
-    ecosystem: "npm",
-    read: (text, { root, dir }) => {
-      const manager = lockfileManager(root, dir, [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"]], "npm");
-      return { manager, commands: parsePackageScripts(text).map((name) => ({ name, run: `${manager} run ${name}` })) };
-    },
+// La lista de manifiestos compartidos vive en setup-docs-rag/scripts/manifests.mjs. Se importa en
+// dinámico porque la skill puede copiarse sola, sin setup-docs-rag al lado, para probar write.
+let sharedManifests = [];
+try {
+  ({ MANIFESTS: sharedManifests } = await import("../../setup-docs-rag/scripts/manifests.mjs"));
+} catch {
+  /* copia aislada de la skill: write no necesita los manifiestos */
+}
+
+const sharedByFile = new Map(sharedManifests.map((manifest) => [manifest.file, manifest]));
+
+const READERS = {
+  "package.json": (text, { root, dir }) => {
+    const manager = lockfileManager(root, dir, [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"]], "npm");
+    return { manager, commands: parsePackageScripts(text).map((name) => ({ name, run: `${manager} run ${name}` })) };
   },
-  {
-    file: "pyproject.toml",
-    ecosystem: "python",
-    read: (text, { root, dir }) => {
-      const manager = lockfileManager(root, dir, [["uv.lock", "uv"], ["poetry.lock", "poetry"]], null);
-      return { manager, commands: parsePyprojectScripts(text).map((name) => ({ name, run: manager ? `${manager} run ${name}` : name })) };
-    },
+  "pyproject.toml": (text, { root, dir }) => {
+    const manager = lockfileManager(root, dir, [["uv.lock", "uv"], ["poetry.lock", "poetry"]], null);
+    return { manager, commands: parsePyprojectScripts(text).map((name) => ({ name, run: manager ? `${manager} run ${name}` : name })) };
   },
+  "requirements.txt": () => ({ manager: "pip", commands: [] }),
+  "go.mod": () => ({ manager: "go", commands: [] }),
+  "Cargo.toml": () => ({ manager: "cargo", commands: [] }),
+};
+
+// Mismo orden que tenía la lista local: package.json, pyproject.toml, Makefile, requirements.txt, go.mod, Cargo.toml.
+const sharedEntry = (file) => {
+  const manifest = sharedByFile.get(file);
+  return manifest ? { ...manifest, read: READERS[file] } : null;
+};
+
+const MANIFESTS = [
+  sharedEntry("package.json"),
+  sharedEntry("pyproject.toml"),
   {
     file: "Makefile",
     ecosystem: "make",
     read: (text) => ({ manager: "make", commands: parseMakeTargets(text).map((name) => ({ name, run: `make ${name}` })) }),
   },
-  { file: "requirements.txt", ecosystem: "python", read: () => ({ manager: "pip", commands: [] }) },
-  { file: "go.mod", ecosystem: "go", read: () => ({ manager: "go", commands: [] }) },
-  { file: "Cargo.toml", ecosystem: "rust", read: () => ({ manager: "cargo", commands: [] }) },
-];
+  sharedEntry("requirements.txt"),
+  sharedEntry("go.mod"),
+  sharedEntry("Cargo.toml"),
+].filter(Boolean);
 
 export function findManifests(root, files = listProjectFiles(root)) {
   const found = [];
