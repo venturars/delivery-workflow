@@ -4,6 +4,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  MANIFESTS_WITH_PARSE,
+  parsePackageJson as parsePackageJsonShared,
+  parseRequirements,
+  parsePyproject,
+  parseGoMod,
+  parseCargo,
+} from "../../setup-docs-rag/scripts/manifests.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const SIGNALS_PATH = join(here, "..", "assets", "ai-signals.json");
@@ -24,110 +32,21 @@ export function loadSignals(path = SIGNALS_PATH) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-// --- Manifiestos (parsers copiados de la skill de documentación: esta skill es autocontenida) ---
+// --- Manifiestos ---
 
-const normalizePy = (name) => name.toLowerCase().replace(/[_.]+/g, "-");
-
-export function parsePackageJson(text) {
-  let data;
+// Los parsers compartidos lanzan Error con código; esta skill conserva su excepción propia.
+const withComplianceError = (parse) => (text) => {
   try {
-    data = JSON.parse(text);
-  } catch {
-    throw new SetupComplianceError("package.json no es un JSON válido.", 3);
+    return parse(text);
+  } catch (e) {
+    throw new SetupComplianceError(e.message, e.code ?? 3);
   }
-  const names = new Set();
-  for (const key of ["dependencies", "devDependencies"]) {
-    if (data?.[key] && typeof data[key] === "object") for (const name of Object.keys(data[key])) names.add(name);
-  }
-  return [...names];
-}
+};
 
-export function parseRequirements(text) {
-  const names = new Set();
-  for (const raw of String(text).split(/\r?\n/)) {
-    const line = raw.replace(/\s+#.*$/, "").trim();
-    if (!line || line.startsWith("#") || line.startsWith("-") || /^[a-z][a-z+.-]*:\/\//i.test(line)) continue;
-    const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(line);
-    if (m) names.add(normalizePy(m[1]));
-  }
-  return [...names];
-}
+const parsePackageJson = withComplianceError(parsePackageJsonShared);
+const MANIFESTS = MANIFESTS_WITH_PARSE.map((manifest) => (manifest.parse === parsePackageJsonShared ? { ...manifest, parse: parsePackageJson } : manifest));
 
-// Lectura sencilla de pyproject.toml: [project].dependencies y las tablas de Poetry. No es un parser TOML completo.
-export function parsePyproject(text) {
-  const names = new Set();
-  const lines = String(text).replace(/\r/g, "").split("\n");
-  let table = "";
-  let inArray = false;
-  for (const raw of lines) {
-    const line = raw.trim();
-    const header = /^\[([^\]]+)\]$/.exec(line);
-    if (header && !inArray) {
-      table = header[1].trim();
-      continue;
-    }
-    if (table === "project") {
-      if (!inArray && /^dependencies\s*=\s*\[/.test(line)) inArray = true;
-      if (inArray) {
-        for (const m of line.matchAll(/["']([A-Za-z0-9][A-Za-z0-9._-]*)[^"']*["']/g)) names.add(normalizePy(m[1]));
-        if (/\]/.test(line.replace(/["'][^"']*["']/g, ""))) inArray = false;
-      }
-    } else if (/^tool\.poetry\.(group\.[^.]+\.)?dependencies$/.test(table)) {
-      const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)\s*=/.exec(line);
-      if (m && m[1].toLowerCase() !== "python") names.add(normalizePy(m[1]));
-    }
-  }
-  return [...names];
-}
-
-export function parseGoMod(text) {
-  const names = new Set();
-  let inBlock = false;
-  for (const raw of String(text).replace(/\r/g, "").split("\n")) {
-    const line = raw.trim();
-    if (/^require\s*\($/.test(line)) {
-      inBlock = true;
-      continue;
-    }
-    if (inBlock && line === ")") {
-      inBlock = false;
-      continue;
-    }
-    const single = /^require\s+(\S+)\s+v\S+/.exec(line);
-    const inside = inBlock ? /^(\S+)\s+v\S+/.exec(line) : null;
-    const m = single ?? inside;
-    if (m && !/\/\/\s*indirect/.test(line)) names.add(m[1]);
-  }
-  return [...names];
-}
-
-export function parseCargo(text) {
-  const names = new Set();
-  let table = "";
-  for (const raw of String(text).replace(/\r/g, "").split("\n")) {
-    const line = raw.trim();
-    const header = /^\[([^\]]+)\]$/.exec(line);
-    if (header) {
-      table = header[1].trim();
-      const inline = /^(?:dependencies|dev-dependencies)\.([A-Za-z0-9_-]+)$/.exec(table);
-      if (inline) names.add(inline[1]);
-      continue;
-    }
-    if (table === "dependencies" || table === "dev-dependencies") {
-      const m = /^([A-Za-z0-9_-]+)(?:\.workspace)?\s*=/.exec(line);
-      if (m) names.add(m[1]);
-    }
-  }
-  return [...names];
-}
-
-export const MANIFESTS = [
-  { file: "package.json", ecosystem: "npm", parse: parsePackageJson },
-  { file: "requirements.txt", ecosystem: "python", parse: parseRequirements },
-  { file: "pyproject.toml", ecosystem: "python", parse: parsePyproject },
-  { file: "go.mod", ecosystem: "go", parse: parseGoMod },
-  { file: "Cargo.toml", ecosystem: "rust", parse: parseCargo },
-];
+export { MANIFESTS, parsePackageJson, parseRequirements, parsePyproject, parseGoMod, parseCargo };
 
 // --- Ficheros del proyecto ---
 
